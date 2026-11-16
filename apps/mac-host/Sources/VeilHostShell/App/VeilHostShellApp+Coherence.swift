@@ -128,6 +128,11 @@ extension VeilHostShellApp {
             source.coherencePixelsPerPoint = target.pixelsPerPoint
             return
         }
+        if resizes {
+            VeilLog.window.notice(
+                "Apps view display is \(layout.display.width, privacy: .public)x\(layout.display.height, privacy: .public); asking for \(target.display.width, privacy: .public)x\(target.display.height, privacy: .public)"
+            )
+        }
 
         source.isApplyingDisplayScale = true
         let resizesFirst = CoherenceDisplayScale.resizesDisplayFirst(
@@ -162,8 +167,11 @@ extension VeilHostShellApp {
     /// (`RFBDesktopSizeForwarder`); the desktop view does that from its own VNC session.
     private func resizeGuestDisplayForApps(width: Int, height: Int) async {
         // A no-op off the GPU runtime: the service checks the running launch itself.
-        _ = await vmModel.forwardDisplaySizeToGPU(width: width, height: height)
-        _ = await model.resizeDisplay(width: width, height: height)
+        let forwarded = await vmModel.forwardDisplaySizeToGPU(width: width, height: height)
+        let response = await model.resizeDisplay(width: width, height: height)
+        VeilLog.window.notice(
+            "Apps view display \(width, privacy: .public)x\(height, privacy: .public): forwardedToGPU=\(forwarded, privacy: .public) accepted=\(response?.accepted ?? false, privacy: .public) now=\(response?.width ?? 0, privacy: .public)x\(response?.height ?? 0, privacy: .public) reason=\(response?.reason ?? (response == nil ? "no answer" : "none"), privacy: .public)"
+        )
     }
 
     /// Outside the apps view the guest display follows the desktop view's window, sized with
