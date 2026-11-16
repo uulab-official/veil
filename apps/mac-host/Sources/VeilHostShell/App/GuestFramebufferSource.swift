@@ -115,18 +115,13 @@ final class GuestFramebufferSource {
     }
 
     private var fitAttempts: [String: GuestPixelRect] = [:]
-    private var requestedDisplay: GuestDisplaySize?
+    private var displayRequests = GuestDisplayRequestMemory()
     private var pendingPlacements: [String: (x: Int, y: Int)] = [:]
     private var placementFlushScheduled = false
 
-    /// True the first time this display size is requested, so a guest that cannot take it is not asked
-    /// again on every layout.
-    func recordDisplayRequest(_ size: GuestDisplaySize) -> Bool {
-        guard requestedDisplay != size else {
-            return false
-        }
-        requestedDisplay = size
-        return true
+    /// True when the apps view should ask Windows for this display size; see `GuestDisplayRequestMemory`.
+    func recordDisplayRequest(_ size: GuestDisplaySize, reported: GuestDisplaySize) -> Bool {
+        displayRequests.shouldRequest(size, reported: reported)
     }
 
     /// Keeps the newest placement per window and sends them together after a short delay, so a window

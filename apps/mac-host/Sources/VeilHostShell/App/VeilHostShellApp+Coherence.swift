@@ -120,8 +120,10 @@ extension VeilHostShellApp {
 
         let wantedScale = GuestFramebufferSource.RequestedScale(percent: target.scalePercent, display: nil)
         let changesScale = model.canSetDisplayScale && source.requestedScale != wantedScale
-        let resizes = (layout.display.width != target.display.width || layout.display.height != target.display.height)
-            && source.recordDisplayRequest(target.display)
+        let resizes = source.recordDisplayRequest(
+            target.display,
+            reported: GuestDisplaySize(width: layout.display.width, height: layout.display.height)
+        )
         guard changesScale || resizes else {
             source.coherencePixelsPerPoint = target.pixelsPerPoint
             return
