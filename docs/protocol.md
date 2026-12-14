@@ -40,8 +40,16 @@ Rules:
 Control-event stream:
 
 - The host keeps a separate long-lived WebSocket for guest lifecycle, clipboard, notification, and JSON
-  frame events. Request/response sockets remain short-lived so a large frame cannot become the reply to an
-  input operation.
+  frame events. The agent stops sending events to a connection once that connection has sent a request,
+  so a large frame cannot become the reply to an input operation.
+- Request/response connections are kept open and reused, one request at a time. The agent answers the
+  requests on one connection in order and echoes each `requestId`. The host skips a reply that names another
+  request, returns a connection for reuse only when the request read exactly the replies it expected, and
+  closes it after a timeout, an early `error`, a cancellation, or a request that expects no reply, since a
+  late reply could still arrive. A frame other than an event on an idle connection also closes it. When a
+  reused connection cannot even write the request, the request goes out once more on a new connection;
+  nothing was delivered, so this is not a retry of an uncertain operation.
+- The agent reads requests of up to 96 MiB and closes a connection with `MessageTooBig` past that.
 - The host bounds the undelivered control-event queue at 1,024 messages. If that queue overflows, the host
   ends the event stream with a reconnectable transport error instead of silently dropping a `window.closed`,
   clipboard, or notification event. Reconnection lets the normal liveness and discovery paths repair the
@@ -1444,8 +1452,8 @@ wait. A timeout, malformed reply, unrelated request ID, or negative acknowledgem
 does not prove delivery. In particular, the host must not send a paste shortcut
 after an unconfirmed clipboard write, since that could paste stale guest text.
 It must not automatically retry an uncertain input operation, which could apply
-the operation twice. The host serializes negotiated operations per window on its short-lived
-control sockets so a key-down/key-up pair cannot overtake itself, while a slow acknowledgement
+the operation twice. The host serializes negotiated operations per window on its request
+connections so a key-down/key-up pair cannot overtake itself, while a slow acknowledgement
 in one mirrored app does not stall input to another. Clipboard and other operations without a
 window identity use their own global ordering lane. A guest `error` retains its original code
 and message.
