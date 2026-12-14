@@ -636,3 +636,27 @@ nothing was typed into Windows and Veil was not brought forward.
   It then settled at 12% of one core, with the agent at 5.9%, the same as before.
 - Next for GPU acceleration: shut Windows down, turn on Configuration > Hardware > Graphics (Veil backs
   Windows up first), start Windows, Install GPU Driver, restart Windows once.
+
+## Data safety fixes on 2026-12-14
+
+Code and unit tests only; nothing was started, stopped, or opened in the user's Windows.
+
+- **One owner per system disk.** QEMU now runs with `-pidfile` on a per-disk lock file under
+  `Application Support/Veil/RunLocks` (`VMDiskRunLock`), and holds its exclusive `lockf` lock for as long as
+  it runs. Converting, growing, offline snapshots, and restarting the installation take the same lock with
+  `fcntl`, so a start from the app, the Dock, or `veil-vmctl` cannot open the disk under one of them, and a
+  second QEMU cannot open a running one's disk. Checked headless with Homebrew QEMU: a second `-pidfile`
+  QEMU exits with "Cannot lock pid file", and an `fcntl` lock is refused while QEMU holds the file, and the
+  other way round. The system disk itself stays `file.locking=off`.
+- **Run-state changes take turns.** The disk space guard, stalled-runtime recovery, and suspend each hold a
+  per-socket gate (`QEMUControlGate`) from their status read to their last `stop`/`cont`, so recovery can no
+  longer continue a Windows the guard paused for a full disk. A guard `stop` whose reply timed out is
+  followed by a status read; when that shows `paused` the pause is the guard's and is continued later.
+- **Resume keeps the saved session until Windows runs.** After `cont`, Veil waits for `query-status` to say
+  `running` before it deletes the `.vmsave` stream (`memoryStateLoadUnconfirmed` otherwise).
+- **Quit and logout.** Quitting asks about a running Windows even when it cannot be suspended (every NVMe
+  system disk) and offers a shutdown. A logout, restart, or Mac shutdown shuts Windows down (60 s per
+  stage) instead of letting the session end QEMU; a Windows still running then cancels the quit.
+
+Still open: QMP commands still open one `nc` connection each; stop has no deadline or SIGKILL stage; a
+stale launch record's PID is not checked against the QEMU's start time.
