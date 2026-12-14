@@ -17,12 +17,29 @@ public sealed class WindowDiscoveryStreamer
     private readonly AgentSession session;
     private readonly IWindowsDesktop desktop;
     private readonly TimeSpan interval;
+    private readonly Func<CancellationToken, Task>? windowChanged;
+    private readonly TimeSpan minimumWakeInterval;
 
-    public WindowDiscoveryStreamer(AgentSession session, IWindowsDesktop desktop, TimeSpan? interval = null)
+    /// <summary>
+    /// The shortest time between two scans that a window change started. A new window shows within this
+    /// rather than within <c>interval</c>, and a drag that raises a change per frame scans at most this often.
+    /// </summary>
+    public static readonly TimeSpan DefaultMinimumWakeInterval = TimeSpan.FromMilliseconds(250);
+
+    /// <param name="interval">How often to scan when no window change wakes the scan sooner.</param>
+    /// <param name="windowChanged">Completes at the next window change, such as <see cref="WindowChangeSignal.WaitAsync"/>.</param>
+    public WindowDiscoveryStreamer(
+        AgentSession session,
+        IWindowsDesktop desktop,
+        TimeSpan? interval = null,
+        Func<CancellationToken, Task>? windowChanged = null,
+        TimeSpan? minimumWakeInterval = null)
     {
         this.session = session;
         this.desktop = desktop;
         this.interval = interval ?? TimeSpan.FromSeconds(2);
+        this.windowChanged = windowChanged;
+        this.minimumWakeInterval = minimumWakeInterval ?? DefaultMinimumWakeInterval;
     }
 
     public async Task StreamAsync(
@@ -30,14 +47,46 @@ public sealed class WindowDiscoveryStreamer
         CancellationToken cancellationToken
     )
     {
-        using var timer = new PeriodicTimer(interval);
-
-        while (await timer.WaitForNextTickAsync(cancellationToken))
+        var sinceScan = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
         {
+            await WaitForNextScanAsync(sinceScan.Elapsed, cancellationToken);
             await PruneClosedWindowsAsync(onEvent, cancellationToken);
             await DiscoverDesktopWindowsAsync(onEvent, cancellationToken);
             await DiscoverNewWindowsAsync(onEvent, cancellationToken);
+            sinceScan.Restart();
         }
+    }
+
+    /// <summary>
+    /// Waits for <c>interval</c>, or for a window change, which Windows raises as a window shows or hides.
+    /// A window opening or closing used to wait for the next two-second scan before the Mac saw it.
+    /// </summary>
+    private async Task WaitForNextScanAsync(TimeSpan sinceScan, CancellationToken cancellationToken)
+    {
+        if (windowChanged is null)
+        {
+            await Task.Delay(interval, cancellationToken);
+            return;
+        }
+
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var timer = Task.Delay(interval, wait.Token);
+        var change = windowChanged(wait.Token);
+        var first = await Task.WhenAny(timer, change);
+        wait.Cancel();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (first == change)
+        {
+            var remaining = minimumWakeInterval - sinceScan;
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining, cancellationToken);
+            }
+        }
+        // Observed so a cancelled loser does not surface as an unobserved task exception.
+        _ = timer.ContinueWith(static task => _ = task.Exception, TaskScheduler.Default);
+        _ = change.ContinueWith(static task => _ = task.Exception, TaskScheduler.Default);
     }
 
     private async Task PruneClosedWindowsAsync(

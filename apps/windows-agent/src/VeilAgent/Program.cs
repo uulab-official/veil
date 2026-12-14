@@ -23,10 +23,11 @@ var startMenu = new StartMenuCatalog();
 _ = startMenu.StartRefresh();
 var session = new AgentSession(desktop, capture, packageIdentityProbe, startMenu: startMenu);
 session.WindowActivity = streamer.Wake;
-var windowDiscoveryStreamer = new WindowDiscoveryStreamer(session, desktop);
-var notificationStreamer = new WindowsNotificationStreamer(WindowsNotificationListenerFactory.Create(packageIdentityProbe));
-// Wakes the layout scan when Windows moves a window by itself; see WindowChangeSignal.
+// Wakes the layout scan when Windows moves a window by itself, and window discovery when one shows or
+// hides; see WindowChangeSignal.
 using var windowChanges = WindowChangeSignal.Start();
+var windowDiscoveryStreamer = new WindowDiscoveryStreamer(session, desktop, windowChanged: windowChanges.WaitAsync);
+var notificationStreamer = new WindowsNotificationStreamer(WindowsNotificationListenerFactory.Create(packageIdentityProbe));
 var windowLayoutStreamer = new WindowLayoutStreamer(session, changes: windowChanges);
 var server = new WebSocketAgentServer(endpoint, session, streamer, clipboardStreamer, windowDiscoveryStreamer, notificationStreamer, windowLayoutStreamer);
 

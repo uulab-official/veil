@@ -284,6 +284,43 @@ public class WindowDiscoveryStreamerTests
     }
 
     [Fact]
+    public async Task AWindowChangeStartsAScanBeforeTheInterval()
+    {
+        var firstWindow = Window("hwnd:00000001");
+        var secondWindow = Window("hwnd:00000002");
+        var discoveryScript = new Queue<IReadOnlyList<LaunchedWindow>>();
+        discoveryScript.Enqueue([secondWindow]);
+
+        var desktop = new ScriptedWindowsDesktop(firstWindow, discoveryScript);
+        var session = await LaunchNotepadAsync(desktop, new NoOpFrameCapture());
+        using var changes = WindowChangeSignal.Start();
+        var streamer = new WindowDiscoveryStreamer(
+            session,
+            desktop,
+            interval: TimeSpan.FromHours(1),
+            windowChanged: changes.WaitAsync,
+            minimumWakeInterval: TimeSpan.Zero);
+
+        var broadcasts = new List<JsonObject>();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var streamTask = streamer.StreamAsync(
+            (message, _) =>
+            {
+                broadcasts.Add(message);
+                cancellation.Cancel();
+                return Task.CompletedTask;
+            },
+            cancellation.Token);
+
+        await Task.Delay(50);
+        changes.Raise();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => streamTask);
+
+        var created = Assert.Single(broadcasts);
+        Assert.Equal("hwnd:00000002", created["windowId"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task DoesNotReannounceAWindowAlreadyTracked()
     {
         // If the guest's own EnumWindows scan races a launch/close and reports the same window id

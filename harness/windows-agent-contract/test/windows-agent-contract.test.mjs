@@ -459,7 +459,8 @@ test("windows agent discovers additional windows for already-launched apps", asy
   assert.match(session, /SnapshotTrackedAppsForDiscovery/);
   assert.match(session, /TryTrackDiscoveredWindow/);
   assert.match(session, /TryUntrackClosedWindow/);
-  assert.match(streamer, /PeriodicTimer/);
+  assert.match(streamer, /WaitForNextScanAsync/);
+  assert.match(program, /windowChanged: windowChanges.WaitAsync/);
   assert.match(streamer, /PruneClosedWindowsAsync/);
 });
 
