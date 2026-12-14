@@ -74,6 +74,9 @@ extension VeilHostShellApp {
                 )
             }
         }
+        let hoverMoves = LatestValueSender<String, (x: Int, y: Int)> { windowId, point in
+            await model.sendMouseInput(windowId: windowId, event: "move", x: point.x, y: point.y)
+        }
         windowsAppWindowPresenter.onMouseInput = { windowId, event, x, y in
             // A click moves the caret, so it keeps its place among the keys, and so does a drag that selects
             // text. A plain hover is too frequent to queue behind them.
@@ -83,8 +86,9 @@ extension VeilHostShellApp {
                 }
                 return
             }
-            Task { @MainActor in
-                await model.sendMouseInput(windowId: windowId, event: event, x: x, y: y)
+            // Only the newest hover position is sent while an earlier one waits for its acknowledgement.
+            MainActor.assumeIsolated {
+                hoverMoves.submit((x, y), for: windowId)
             }
         }
         windowsAppWindowPresenter.onKeyInput = { windowId, event, key, windowsVirtualKey, modifiers in

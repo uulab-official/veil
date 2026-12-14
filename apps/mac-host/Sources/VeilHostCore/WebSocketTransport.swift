@@ -19,6 +19,8 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
     private let session: URLSession
     /// Sent with every connection; see `GuestAgentAccessToken`.
     private let accessToken: @Sendable () -> String?
+    /// Request connections kept open between requests; see `PooledAgentSocket`.
+    let pool: AgentConnectionPool
 
     public init(
         url: URL,
@@ -28,6 +30,7 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         self.url = url
         self.session = session
         self.accessToken = accessToken
+        self.pool = Self.makePool(url: url, session: session, accessToken: accessToken)
     }
 
     public init(
@@ -38,9 +41,31 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = requestTimeout
         configuration.timeoutIntervalForResource = requestTimeout
+        let session = URLSession(configuration: configuration)
         self.url = url
-        self.session = URLSession(configuration: configuration)
+        self.session = session
         self.accessToken = accessToken
+        self.pool = Self.makePool(url: url, session: session, accessToken: accessToken)
+    }
+
+    init(url: URL, pool: AgentConnectionPool) {
+        self.url = url
+        self.session = .shared
+        self.accessToken = { nil }
+        self.pool = pool
+    }
+
+    private static func makePool(
+        url: URL,
+        session: URLSession,
+        accessToken: @escaping @Sendable () -> String?
+    ) -> AgentConnectionPool {
+        AgentConnectionPool(isUnsolicited: isUnsolicitedEvent) {
+            URLSessionAgentSocket(
+                task: session.webSocketTask(with: GuestAgentAccessToken.request(for: url, token: accessToken())),
+                maximumMessageSize: maximumMessageByteCount
+            )
+        }
     }
 
     private func webSocketTask() -> URLSessionWebSocketTask {
@@ -55,6 +80,10 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
     ///
     /// When `replyTimeout` is set, one deadline bounds the whole reply phase, including
     /// unsolicited events. The caller decides whether incomplete replies prove delivery.
+    ///
+    /// The message goes out on a pooled connection. The connection goes back to the pool only when exactly
+    /// `expectedReplies` replies arrived; after a timeout, an early error, a cancellation, or a request that
+    /// expects no reply, a late reply could still come, so the connection is closed instead.
     public func send(
         _ message: Data,
         expectedReplies: Int,
@@ -63,98 +92,78 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         if let replyTimeout, !replyTimeout.isFinite || replyTimeout < 0 {
             throw VeilHostError.missingReply("reply timeout must be finite and nonnegative")
         }
-        let task = webSocketTask()
-        task.maximumMessageSize = Self.maximumMessageByteCount
-        return try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            task.resume()
-            defer {
-                task.cancel(with: .normalClosure, reason: nil)
+        try Task.checkCancellation()
+
+        var (socket, reused) = pool.checkOut()
+        do {
+            try await socket.send(message)
+        } catch {
+            pool.checkIn(socket, reusable: false)
+            // A connection that sat idle can have closed without its reader noticing yet. Nothing was
+            // written, so the request goes out once more, on a new connection.
+            guard reused, !(error is CancellationError) else {
+                throw error
             }
-
-            try await task.send(.data(message))
-            let deadline = replyTimeout.map { ContinuousClock.now + .seconds($0) }
-
-            var replies: [Data] = []
-            var ignoredEventCount = 0
-            while replies.count < expectedReplies {
-                let reply: Data
-                if let deadline {
-                    let remaining = ContinuousClock.now.duration(to: deadline).components
-                    let remainingSeconds = Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
-                    guard remainingSeconds > 0 else { return replies }
-                    guard let boundedReply = try await Self.receiveWithTimeout(
-                        task,
-                        timeoutSeconds: remainingSeconds
-                    ) else {
-                        return replies
-                    }
-                    reply = boundedReply
-                } else {
-                    switch try await task.receive() {
-                    case .data(let data):
-                        reply = data
-                    case .string(let text):
-                        reply = Data(text.utf8)
-                    @unknown default:
-                        throw VeilHostError.missingReply("unsupported websocket message type")
-                    }
-                }
-
-                if Self.isUnsolicitedEvent(reply) {
-                    ignoredEventCount += 1
-                    if ignoredEventCount > 64 {
-                        throw VeilHostError.missingReply("too many unsolicited websocket events while waiting for replies")
-                    }
-                    continue
-                }
-
-                replies.append(reply)
-                if Self.isProtocolError(reply) {
-                    break
-                }
+            socket = pool.checkOutNew()
+            reused = false
+            do {
+                try await socket.send(message)
+            } catch {
+                pool.checkIn(socket, reusable: false)
+                throw error
             }
-
-            return replies
-        } onCancel: {
-            task.cancel(with: .goingAway, reason: nil)
         }
+
+        var reusable = false
+        defer { pool.checkIn(socket, reusable: reusable) }
+
+        let requestId = Self.requestId(of: message)
+        let deadline = replyTimeout.map { ContinuousClock.now + .seconds($0) }
+        var replies: [Data] = []
+        var ignoredEventCount = 0
+        while replies.count < expectedReplies {
+            guard let reply = try await socket.next(until: deadline) else {
+                return replies
+            }
+
+            if Self.isUnsolicitedEvent(reply) || Self.isStaleReply(reply, requestId: requestId) {
+                ignoredEventCount += 1
+                if ignoredEventCount > 64 {
+                    throw VeilHostError.missingReply("too many unsolicited websocket events while waiting for replies")
+                }
+                continue
+            }
+
+            replies.append(reply)
+            if Self.isProtocolError(reply) {
+                break
+            }
+        }
+
+        reusable = expectedReplies > 0 && replies.count == expectedReplies
+        return replies
     }
 
-    /// Races one receive against a timeout. Returns the frame, or nil when the timeout expired
-    /// first. Losing the race cancels the receive task, which is safe because the caller closes
-    /// the socket right after.
-    private static func receiveWithTimeout(
-        _ task: URLSessionWebSocketTask,
-        timeoutSeconds: TimeInterval
-    ) async throws -> Data? {
-        try await withThrowingTaskGroup(of: Data?.self) { group in
-            group.addTask {
-                try await withTaskCancellationHandler {
-                    switch try await task.receive() {
-                    case .data(let data):
-                        return data
-                    case .string(let text):
-                        return Data(text.utf8)
-                    @unknown default:
-                        throw VeilHostError.missingReply("unsupported websocket message type")
-                    }
-                } onCancel: {
-                    // A task group waits for cancelled children. Close the socket to unblock
-                    // a receive that is still suspended when the deadline wins.
-                    task.cancel(with: .goingAway, reason: nil)
-                }
-            }
-            group.addTask {
-                try await Task.sleep(for: .seconds(timeoutSeconds))
-                return nil
-            }
-
-            defer { group.cancelAll() }
-            let first = try await group.next() ?? nil
-            try Task.checkCancellation()
-            return first
+    /// The request's `requestId`, when it has one.
+    static func requestId(of message: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: message) as? [String: Any],
+              let requestId = object["requestId"] as? String,
+              !requestId.isEmpty else {
+            return nil
         }
+        return requestId
+    }
+
+    /// A reply that names another request. The agent echoes each request's `requestId`, so such a reply
+    /// was meant for an earlier request on the same connection and must not be taken as this one's.
+    static func isStaleReply(_ data: Data, requestId: String?) -> Bool {
+        guard let requestId,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let replyId = object["requestId"] as? String,
+              !replyId.isEmpty else {
+            return false
+        }
+        return replyId != requestId
     }
 
     private static func isProtocolError(_ data: Data) -> Bool {
@@ -165,7 +174,7 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         return type == MessageType.error.rawValue
     }
 
-    private static func isUnsolicitedEvent(_ data: Data) -> Bool {
+    static func isUnsolicitedEvent(_ data: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = object["type"] as? String else {
             return false
