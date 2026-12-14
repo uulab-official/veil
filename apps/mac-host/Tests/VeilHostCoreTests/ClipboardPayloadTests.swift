@@ -5,7 +5,7 @@ import Testing
 @Suite("Clipboard image payload")
 struct ClipboardImagePayloadTests {
     private func fixture<T: Decodable>(_ name: String) throws -> T {
-        let url = try #require(Bundle.module.url(forResource: name, withExtension: "json"))
+        let url = ProtocolFixtures.url(name)
         return try JSONDecoder.veilProtocol.decode(T.self, from: Data(contentsOf: url))
     }
 

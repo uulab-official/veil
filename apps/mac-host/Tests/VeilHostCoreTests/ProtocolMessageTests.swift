@@ -14,8 +14,8 @@ struct ProtocolMessageTests {
         #expect(response.agentVersion == "0.1.0")
         #expect(response.session.interactive)
         #expect(response.capabilities.appLaunch)
-        #expect(response.capabilities.windowCapture == false)
-        #expect(response.capabilities.windowResize == nil)
+        #expect(response.capabilities.windowCapture)
+        #expect(response.capabilities.windowResize == true)
         #expect(response.capabilities.packageIdentity == false)
         #expect(response.packageIdentityStatus?.stage == "packageSigned")
         #expect(response.packageIdentityStatus?.succeeded == false)
@@ -120,7 +120,7 @@ struct ProtocolMessageTests {
         let response: WindowCloseResponse = try decodeFixture("window.close.response")
 
         #expect(request.type == .windowCloseRequest)
-        #expect(request.requestId == "req_close_001")
+        #expect(request.requestId == "req_close_notepad")
         #expect(request.windowId == "hwnd:0003029A")
         #expect(response.type == .windowCloseResponse)
         #expect(response.requestId == request.requestId)
@@ -242,7 +242,7 @@ struct ProtocolMessageTests {
 }
 
 private func decodeFixture<T: Decodable>(_ name: String) throws -> T {
-    let url = try #require(Bundle.module.url(forResource: name, withExtension: "json"))
+    let url = ProtocolFixtures.url(name)
     let data = try Data(contentsOf: url)
     return try JSONDecoder.veilProtocol.decode(T.self, from: data)
 }

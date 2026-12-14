@@ -1,69 +1,7 @@
 import Foundation
 
-public enum MessageType: String, Codable, Sendable {
-    case agentHealthRequest = "agent.health.request"
-    case agentHealthResponse = "agent.health.response"
-    case appListRequest = "app.list.request"
-    case appListResponse = "app.list.response"
-    case appLaunchRequest = "app.launch.request"
-    case appLaunchResponse = "app.launch.response"
-    case fileOpenRequest = "file.open.request"
-    case sharedFileOpenRequest = "file.open.shared.request"
-    case fileOpenResponse = "file.open.response"
-    case windowCreated = "window.created"
-    case windowListRequest = "window.list.request"
-    case windowListResponse = "window.list.response"
-    case windowUpdated = "window.updated"
-    case windowClosed = "window.closed"
-    case windowFrame = "window.frame"
-    case windowFrameUnchanged = "window.frame.unchanged"
-    case windowFrameSubscribe = "window.frame.subscribe"
-    case windowFrameUnsubscribe = "window.frame.unsubscribe"
-    case windowFocusRequest = "window.focus.request"
-    case windowFocusResponse = "window.focus.response"
-    case windowCloseRequest = "window.close.request"
-    case windowCloseResponse = "window.close.response"
-    case windowResizeRequest = "window.resize.request"
-    case windowResizeResponse = "window.resize.response"
-    case displayResizeRequest = "display.resize.request"
-    case displayResizeResponse = "display.resize.response"
-    case displayScaleRequest = "display.scale.request"
-    case displayScaleResponse = "display.scale.response"
-    case systemShutdownRequest = "system.shutdown.request"
-    case systemShutdownResponse = "system.shutdown.response"
-    case windowLayout = "window.layout"
-    case windowCropSet = "window.crop.set"
-    case windowMoveRequest = "window.move.request"
-    case clipboardTextSet = "clipboard.text.set"
-    case clipboardImageSet = "clipboard.image.set"
-    case clipboardFilesSet = "clipboard.files.set"
-    case notificationListenerRequest = "notification.listener.request"
-    case notificationListenerResponse = "notification.listener.response"
-    case notificationReceived = "notification.received"
-    case sharedFolderRequest = "shared.folder.request"
-    case sharedFolderResponse = "shared.folder.response"
-    case timeSyncRequest = "time.sync.request"
-    case timeSyncResponse = "time.sync.response"
-    case appearanceSetRequest = "appearance.set.request"
-    case appearanceSetResponse = "appearance.set.response"
-    case timeSyncRepairRequest = "time.sync.repair.request"
-    case timeSyncRepairResponse = "time.sync.repair.response"
-    case visualEffectsSetRequest = "visual.effects.set.request"
-    case visualEffectsSetResponse = "visual.effects.set.response"
-    case toolsUpdateRequest = "tools.update.request"
-    case toolsUpdateResponse = "tools.update.response"
-    case gpuDriverInstallRequest = "gpu.driver.install.request"
-    case gpuDriverInstallResponse = "gpu.driver.install.response"
-    case hostFolderMountRequest = "host.folder.mount.request"
-    case hostFolderMountResponse = "host.folder.mount.response"
-    case hostFolderUnmountRequest = "host.folder.unmount.request"
-    case hostFolderUnmountResponse = "host.folder.unmount.response"
-    case inputText = "input.text"
-    case inputImeSet = "input.ime.set"
-    case inputMouse = "input.mouse"
-    case inputKey = "input.key"
-    case error
-}
+// `MessageType` and `VeilProtocol` are generated from packages/protocol/catalog.json; see
+// ProtocolCatalog.generated.swift.
 
 public struct ProtocolMessageEnvelope: Codable, Equatable, Sendable {
     public var type: MessageType
@@ -74,7 +12,7 @@ public struct AgentHealthRequest: Codable, Equatable, Sendable {
     public var requestId: String
     public var protocolVersion: Int
 
-    public init(requestId: String, protocolVersion: Int = 1) {
+    public init(requestId: String, protocolVersion: Int = VeilProtocol.version) {
         self.type = .agentHealthRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -235,7 +173,7 @@ public struct WindowsNotificationListenerRequest: Codable, Equatable, Sendable {
     public var requestId: String
     public var protocolVersion: Int
 
-    public init(requestId: String, protocolVersion: Int = 1) {
+    public init(requestId: String, protocolVersion: Int = VeilProtocol.version) {
         self.type = .notificationListenerRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -320,7 +258,7 @@ public struct WindowsSharedFolderRequest: Codable, Equatable, Sendable {
 
     public init(
         requestId: String,
-        protocolVersion: Int = 1,
+        protocolVersion: Int = VeilProtocol.version,
         shareName: String = QEMUWindowsSharedFolderTransport.shareName,
         guestDirectoryPath: String = QEMUWindowsSharedFolderTransport.guestDirectoryPath
     ) {
@@ -357,7 +295,7 @@ public struct TimeSyncRequest: Codable, Equatable, Sendable {
     public var hostUtc: String
     public var reason: GuestTimeSyncReason
 
-    public init(requestId: String, hostUtc: Date, reason: GuestTimeSyncReason, protocolVersion: Int = 1) {
+    public init(requestId: String, hostUtc: Date, reason: GuestTimeSyncReason, protocolVersion: Int = VeilProtocol.version) {
         self.type = .timeSyncRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -423,7 +361,7 @@ public struct TimeSyncResponse: Codable, Equatable, Sendable {
     public var protocolVersion: Int
     public var timeSync: GuestTimeSyncStatus
 
-    public init(requestId: String, protocolVersion: Int = 1, timeSync: GuestTimeSyncStatus) {
+    public init(requestId: String, protocolVersion: Int = VeilProtocol.version, timeSync: GuestTimeSyncStatus) {
         self.type = .timeSyncResponse
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -473,7 +411,7 @@ public struct AppearanceSetRequest: Codable, Equatable, Sendable {
     public var protocolVersion: Int
     public var theme: GuestAppearanceTheme
 
-    public init(requestId: String, theme: GuestAppearanceTheme, protocolVersion: Int = 1) {
+    public init(requestId: String, theme: GuestAppearanceTheme, protocolVersion: Int = VeilProtocol.version) {
         self.type = .appearanceSetRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -519,7 +457,7 @@ public struct HostFolderMountRequest: Codable, Equatable, Sendable {
     public var driveLetter: String
     public var label: String
 
-    public init(requestId: String, port: Int, token: String, driveLetter: String, label: String, protocolVersion: Int = 1) {
+    public init(requestId: String, port: Int, token: String, driveLetter: String, label: String, protocolVersion: Int = VeilProtocol.version) {
         self.type = .hostFolderMountRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -536,7 +474,7 @@ public struct HostFolderUnmountRequest: Codable, Equatable, Sendable {
     public var protocolVersion: Int
     public var driveLetter: String
 
-    public init(requestId: String, driveLetter: String, protocolVersion: Int = 1) {
+    public init(requestId: String, driveLetter: String, protocolVersion: Int = VeilProtocol.version) {
         self.type = .hostFolderUnmountRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -558,7 +496,7 @@ public struct ToolsUpdateRequest: Codable, Equatable, Sendable {
     public var requestId: String
     public var protocolVersion: Int
 
-    public init(requestId: String = "req_tools_update", protocolVersion: Int = 1) {
+    public init(requestId: String = "req_tools_update", protocolVersion: Int = VeilProtocol.version) {
         self.type = .toolsUpdateRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -589,7 +527,7 @@ public struct GPUDriverInstallRequest: Codable, Equatable, Sendable {
     public var requestId: String
     public var protocolVersion: Int
 
-    public init(requestId: String = "req_gpu_driver_install", protocolVersion: Int = 1) {
+    public init(requestId: String = "req_gpu_driver_install", protocolVersion: Int = VeilProtocol.version) {
         self.type = .gpuDriverInstallRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -636,7 +574,7 @@ public struct AppearanceSetResponse: Codable, Equatable, Sendable {
     public var protocolVersion: Int
     public var appearance: GuestAppearanceStatus
 
-    public init(requestId: String, protocolVersion: Int = 1, appearance: GuestAppearanceStatus) {
+    public init(requestId: String, protocolVersion: Int = VeilProtocol.version, appearance: GuestAppearanceStatus) {
         self.type = .appearanceSetResponse
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -650,7 +588,7 @@ public struct TimeSyncRepairRequest: Codable, Equatable, Sendable {
     public var requestId: String
     public var protocolVersion: Int
 
-    public init(requestId: String, protocolVersion: Int = 1) {
+    public init(requestId: String, protocolVersion: Int = VeilProtocol.version) {
         self.type = .timeSyncRepairRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -679,7 +617,7 @@ public struct TimeSyncRepairResponse: Codable, Equatable, Sendable {
     public var protocolVersion: Int
     public var repair: GuestTimeSyncRepairStatus
 
-    public init(requestId: String, protocolVersion: Int = 1, repair: GuestTimeSyncRepairStatus) {
+    public init(requestId: String, protocolVersion: Int = VeilProtocol.version, repair: GuestTimeSyncRepairStatus) {
         self.type = .timeSyncRepairResponse
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -694,7 +632,7 @@ public struct VisualEffectsSetRequest: Codable, Equatable, Sendable {
     public var protocolVersion: Int
     public var reduced: Bool
 
-    public init(requestId: String, reduced: Bool, protocolVersion: Int = 1) {
+    public init(requestId: String, reduced: Bool, protocolVersion: Int = VeilProtocol.version) {
         self.type = .visualEffectsSetRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -737,7 +675,7 @@ public struct VisualEffectsSetResponse: Codable, Equatable, Sendable {
     public var protocolVersion: Int
     public var visualEffects: GuestVisualEffectsStatus
 
-    public init(requestId: String, protocolVersion: Int = 1, visualEffects: GuestVisualEffectsStatus) {
+    public init(requestId: String, protocolVersion: Int = VeilProtocol.version, visualEffects: GuestVisualEffectsStatus) {
         self.type = .visualEffectsSetResponse
         self.requestId = requestId
         self.protocolVersion = protocolVersion
@@ -750,7 +688,7 @@ public struct AppListRequest: Codable, Equatable, Sendable {
     public var requestId: String
     public var protocolVersion: Int
 
-    public init(requestId: String, protocolVersion: Int = 1) {
+    public init(requestId: String, protocolVersion: Int = VeilProtocol.version) {
         self.type = .appListRequest
         self.requestId = requestId
         self.protocolVersion = protocolVersion

@@ -174,24 +174,14 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         return type == MessageType.error.rawValue
     }
 
+    /// A guest message that is never a reply; `isUnsolicited` in packages/protocol/catalog.json lists them.
+    /// Missing one there lets it be taken as the reply to the request in flight.
     static func isUnsolicitedEvent(_ data: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let type = object["type"] as? String else {
+              let type = (object["type"] as? String).flatMap(MessageType.init(rawValue:)) else {
             return false
         }
-
-        // Every guest-initiated event that can arrive on a request/response connection has to be
-        // listed here, otherwise it gets consumed as the reply to the in-flight request and the
-        // caller decodes the wrong message. `notification.listener.response` is deliberately absent
-        // because it *is* a reply.
-        return type == MessageType.windowFrame.rawValue
-            || type == MessageType.windowUpdated.rawValue
-            || type == MessageType.windowClosed.rawValue
-            || type == MessageType.clipboardTextSet.rawValue
-            || type == MessageType.clipboardImageSet.rawValue
-            || type == MessageType.notificationReceived.rawValue
-            || type == MessageType.windowFrameUnchanged.rawValue
-            || type == MessageType.windowLayout.rawValue
+        return type.isUnsolicited
     }
 
     /// How many undelivered control messages the event stream will hold.

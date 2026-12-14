@@ -33,6 +33,8 @@ public enum VeilHostError: Error, Equatable, LocalizedError, Sendable {
     case invalidWindowSize(width: Int, height: Int)
     case agentError(code: String, message: String)
     case missingReply(String)
+    /// The agent speaks a protocol older than this Veil still understands.
+    case unsupportedAgentProtocol(agentVersion: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -46,6 +48,8 @@ public enum VeilHostError: Error, Equatable, LocalizedError, Sendable {
             "The Windows agent returned \(code): \(message)"
         case .missingReply(let context):
             "The Windows agent did not return the expected reply: \(context)."
+        case .unsupportedAgentProtocol(let agentVersion):
+            "Veil Tools in Windows speaks protocol \(agentVersion), older than this Veil supports (\(VeilProtocol.minimumVersion) or later). Update Veil Tools in Windows."
         }
     }
 }
@@ -1031,6 +1035,10 @@ public struct VeilHostClient: HostDashboardService, Sendable {
         let health: AgentHealthResponse = try await request(
             AgentHealthRequest(requestId: "req_health")
         )
+        // A newer agent speaks this host's version; one older than this host's minimum cannot be served.
+        guard VeilProtocol.acceptsPeer(health.protocolVersion) else {
+            throw VeilHostError.unsupportedAgentProtocol(agentVersion: health.protocolVersion)
+        }
         operationAckCapability.isEnabled = health.capabilities.operationAcks == true
         return health
     }
@@ -1596,7 +1604,7 @@ public struct VeilHostClient: HostDashboardService, Sendable {
             guard replies.count == 1,
                   let reply = replies.first,
                   let acknowledgement = try? decoder.decode(OperationAcknowledgement.self, from: reply),
-                  acknowledgement.type == "operation.ack",
+                  acknowledgement.type == MessageType.operationAck.rawValue,
                   acknowledgement.requestId == requestId,
                   acknowledgement.accepted else {
                 throw VeilHostError.missingReply("Windows did not confirm the operation. Check the app before trying again.")

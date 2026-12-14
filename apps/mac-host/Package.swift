@@ -67,10 +67,7 @@ let package = Package(
         ),
         .testTarget(
             name: "VeilHostCoreTests",
-            dependencies: ["VeilHostCore"],
-            resources: [
-                .process("Fixtures")
-            ]
+            dependencies: ["VeilHostCore"]
         ),
         .testTarget(
             name: "VeilHostShellTests",

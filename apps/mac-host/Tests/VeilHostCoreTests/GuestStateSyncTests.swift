@@ -60,7 +60,7 @@ struct GuestStateSyncProtocolTests {
             TimeSyncRequest(requestId: "req_time_sync", hostUtc: date, reason: .vmResume)
         )
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let fixtureURL = try #require(Bundle.module.url(forResource: "time.sync.request", withExtension: "json"))
+        let fixtureURL = ProtocolFixtures.url("time.sync.request")
         let fixture = try #require(
             try JSONSerialization.jsonObject(with: Data(contentsOf: fixtureURL)) as? [String: Any]
         )
@@ -84,7 +84,7 @@ struct GuestStateSyncProtocolTests {
     }
 
     @Test func clientDecodesTimeSyncResponse() async throws {
-        let fixtureURL = try #require(Bundle.module.url(forResource: "time.sync.response", withExtension: "json"))
+        let fixtureURL = ProtocolFixtures.url("time.sync.response")
         let fixture = try String(contentsOf: fixtureURL, encoding: .utf8)
         let transport = StateSyncTransport(replies: [fixture])
         let client = VeilHostClient(transport: transport)
@@ -437,6 +437,6 @@ private final class StateSyncRecordingService: HostDashboardService, @unchecked 
 }
 
 private func decodeStateSyncFixture<T: Decodable>(_ name: String) throws -> T {
-    let url = try #require(Bundle.module.url(forResource: name, withExtension: "json"))
+    let url = ProtocolFixtures.url(name)
     return try JSONDecoder.veilProtocol.decode(T.self, from: Data(contentsOf: url))
 }

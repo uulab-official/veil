@@ -1,7 +1,0 @@
-{
-  "type": "display.resize.response",
-  "requestId": "req_display_resize",
-  "accepted": true,
-  "width": 1920,
-  "height": 1080
-}

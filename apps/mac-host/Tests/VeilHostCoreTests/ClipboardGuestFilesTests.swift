@@ -12,7 +12,7 @@ struct ClipboardGuestFilesTests {
     }
 
     private func fixture() throws -> ClipboardFilesSet {
-        let url = try #require(Bundle.module.url(forResource: "clipboard.files.set.guest", withExtension: "json"))
+        let url = ProtocolFixtures.url("clipboard.files.set.guest")
         return try JSONDecoder.veilProtocol.decode(ClipboardFilesSet.self, from: Data(contentsOf: url))
     }
 
