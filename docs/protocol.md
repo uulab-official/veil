@@ -20,6 +20,12 @@ Who may connect:
 
 Executable protocol helpers live in `packages/protocol`. Harness tools should import that package instead of duplicating message type strings or structured error shapes.
 
+Every message type is listed once, in `packages/protocol/catalog.json`, with who sends it, its kind, the
+replies a request gets, and whether the guest sends it on its own. The host's `MessageType`, the agent's
+`MessageTypes`, and the harness's `MessageType` are generated from it; see `packages/protocol/README.md`.
+The fixtures in `harness/protocol-fixtures` are the one example set: the host, the agent, and the harness
+all check them, and every type in the catalog needs at least one.
+
 ## Envelope
 
 ```json
@@ -36,6 +42,18 @@ Rules:
 - `requestId` is required for request/response messages.
 - Events do not require `requestId`.
 - Unknown message types must return a structured error.
+
+Protocol version:
+
+- `protocolVersion` changes only for a change an older peer would misread: a renamed or removed field, or
+  a field whose meaning changed. A new message or field that an older peer can ignore is announced in
+  `capabilities` instead, and keeps the version.
+- Each side has a current version and a minimum (`protocolVersion` and `minimumProtocolVersion` in the
+  catalog). Each side turns away a peer whose version is below its own minimum, and the newer side of a
+  pair speaks the older side's version.
+- The agent answers a request carrying a `protocolVersion` below its minimum with an `error` with code
+  `unsupported_protocol_version`. The host checks the `protocolVersion` of `agent.health.response` and
+  stops with an error asking for a Veil Tools update when it is below the host's minimum.
 
 Control-event stream:
 

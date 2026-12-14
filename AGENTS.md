@@ -15,7 +15,8 @@ macOS host starts VM -> guest agent connects -> host launches Notepad -> host mi
 - Do not commit Windows images, product keys, proprietary SDKs, or Parallels assets.
 - Treat Windows support on Apple Silicon as a legal/support-sensitive area; document claims with official links.
 - Keep host, guest, protocol, and harness changes separated.
-- Update protocol docs and fixtures whenever message shapes change.
+- Update protocol docs and fixtures whenever message shapes change. Message types live only in
+  `packages/protocol/catalog.json`; after editing it, run `npm --prefix packages/protocol run generate`.
 - Prefer C#/.NET for the first Windows agent unless a task requires Rust-level control.
 - Prefer Swift/SwiftUI for the host shell and AppKit for per-window integration.
 - Use `rg` for repository search.
