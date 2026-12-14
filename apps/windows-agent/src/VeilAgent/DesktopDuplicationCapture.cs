@@ -176,7 +176,12 @@ internal sealed unsafe class DesktopDuplicationCapture
         finally
         {
             Release(resource);
-            Call(duplication, DuplicationReleaseFrame);
+            // A failed map or copy above stops capture, which releases the duplication and the frame it
+            // held; calling through the cleared pointer would end the agent with an access violation.
+            if (duplication != 0)
+            {
+                Call(duplication, DuplicationReleaseFrame);
+            }
         }
     }
 

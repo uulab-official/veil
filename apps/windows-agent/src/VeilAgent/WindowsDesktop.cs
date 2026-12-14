@@ -709,7 +709,12 @@ public sealed class WindowsDesktop : IWindowsDesktop
             return Task.FromResult(false);
         }
 
-        if (!EnsureWindowReadyForInput(hwnd))
+        // A key-up always goes out: refusing it would leave the key held in Windows. A key-down only goes
+        // out once the target really has the keyboard.
+        var ready = message == WM_KEYUP
+            ? EnsureWindowReadyForInput(hwnd)
+            : WindowsInputInjector.PrepareKeyboardTarget(hwnd);
+        if (!ready)
         {
             return Task.FromResult(false);
         }
@@ -736,7 +741,7 @@ public sealed class WindowsDesktop : IWindowsDesktop
             return Task.FromResult(false);
         }
 
-        if (!EnsureWindowReadyForInput(hwnd))
+        if (!WindowsInputInjector.PrepareKeyboardTarget(hwnd))
         {
             return Task.FromResult(false);
         }

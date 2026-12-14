@@ -596,7 +596,20 @@ public sealed class WebSocketAgentServer
                 continue;
             }
 
-            await SendTextAsync(socket, text, cancellationToken);
+            try
+            {
+                await SendTextAsync(socket, text, cancellationToken);
+            }
+            catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // One connection closing mid-send must not end the clipboard, window, layout, or frame
+                // stream that called here; those streams are not restarted, so the rest of the clients
+                // would stop hearing from Windows until the agent restarts.
+                clients.TryRemove(pair.Key, out _);
+                Console.Error.WriteLine(
+                    $"WebSocketAgentServer: dropping client after a broadcast send failure. {error.GetType().Name}: {error.Message}"
+                );
+            }
         }
     }
 

@@ -141,4 +141,21 @@ public class WindowsInputInjectorTests
         // Moving the Mac pointer over a mirrored window must not bring it to the front in Windows.
         Assert.Equal(raises, WindowsInputInjector.RaisesTarget(inputEvent));
     }
+
+    [Fact]
+    public void KeyboardInputGoesOnlyToTheTargetOrItsOwnWindows()
+    {
+        var target = (IntPtr)0x100;
+        var owner = (IntPtr)0x10;
+
+        Assert.True(WindowsInputInjector.ForegroundTakesKeyboardFor(target, target, 7, 7, owner, owner));
+        // The target's own dialog or popup, in the same process.
+        Assert.True(WindowsInputInjector.ForegroundTakesKeyboardFor((IntPtr)0x200, target, 7, 7, (IntPtr)0x200, owner));
+        // Another process's window that shares the target's root owner.
+        Assert.True(WindowsInputInjector.ForegroundTakesKeyboardFor((IntPtr)0x300, target, 9, 7, owner, owner));
+        // The foreground lock kept another app in front: its keys must not be typed there.
+        Assert.False(WindowsInputInjector.ForegroundTakesKeyboardFor((IntPtr)0x400, target, 9, 7, (IntPtr)0x400, owner));
+        // No foreground window, as on the secure desktop.
+        Assert.False(WindowsInputInjector.ForegroundTakesKeyboardFor(IntPtr.Zero, target, 0, 7, IntPtr.Zero, owner));
+    }
 }

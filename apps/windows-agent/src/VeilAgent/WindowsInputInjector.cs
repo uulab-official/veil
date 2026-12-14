@@ -168,6 +168,67 @@ internal static class WindowsInputInjector
     }
 
     /// <summary>
+    /// Brings the target forward like <see cref="PrepareTarget"/>, then checks that Windows actually gave it
+    /// the keyboard. Keyboard input from <c>SendInput</c> goes to the foreground window, not to a window the
+    /// agent names, so when the foreground lock refuses the switch the keys would be typed into another app.
+    /// </summary>
+    public static bool PrepareKeyboardTarget(IntPtr hwnd)
+    {
+        if (!PrepareTarget(hwnd))
+        {
+            return false;
+        }
+
+        var foreground = GetForegroundWindow();
+        GetWindowThreadProcessId(foreground, out var foregroundProcess);
+        GetWindowThreadProcessId(hwnd, out var targetProcess);
+        var accepted = ForegroundTakesKeyboardFor(
+            foreground,
+            hwnd,
+            foregroundProcess,
+            targetProcess,
+            foreground == IntPtr.Zero ? IntPtr.Zero : GetAncestor(foreground, GA_ROOTOWNER),
+            GetAncestor(hwnd, GA_ROOTOWNER)
+        );
+        if (!accepted)
+        {
+            Console.Error.WriteLine(
+                $"WindowsInputInjector: refusing keyboard input for 0x{hwnd.ToInt64():X}; the foreground window is 0x{foreground.ToInt64():X}."
+            );
+        }
+        return accepted;
+    }
+
+    /// <summary>
+    /// Whether keys sent now reach the target: the foreground window is the target, belongs to the same
+    /// process (its own dialog or popup), or shares its root owner. No foreground window, as on the secure
+    /// desktop, takes nothing.
+    /// </summary>
+    internal static bool ForegroundTakesKeyboardFor(
+        IntPtr foreground,
+        IntPtr target,
+        uint foregroundProcess,
+        uint targetProcess,
+        IntPtr foregroundRootOwner,
+        IntPtr targetRootOwner
+    )
+    {
+        if (foreground == IntPtr.Zero)
+        {
+            return false;
+        }
+        if (foreground == target)
+        {
+            return true;
+        }
+        if (foregroundProcess != 0 && foregroundProcess == targetProcess)
+        {
+            return true;
+        }
+        return foregroundRootOwner != IntPtr.Zero && foregroundRootOwner == targetRootOwner;
+    }
+
+    /// <summary>
     /// Moves a window that reaches past its monitor's work area back inside it. Besides keeping input
     /// targets reachable, this keeps a mirrored window off the taskbar and the display edge, so the host
     /// can crop it from the guest framebuffer (<c>window.layout</c>'s <c>fullyVisible</c>).
@@ -519,6 +580,11 @@ internal static class WindowsInputInjector
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    private const uint GA_ROOTOWNER = 3;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
