@@ -45,6 +45,9 @@ These JSON files mirror the stable examples in `docs/protocol.md`.
 - `input.ime.set.json`
 - `host.folder.mount.request.json`
 - `host.folder.mount.response.json`
+- `host.folder.unmount.request.json`
+- `host.folder.unmount.response.json`
+- `frame.capture.strategy.set.json`
 - `operation.ack.mouse-pointer.json`
 - `clipboard.text.set.host.json`
 - `clipboard.text.set.guest.json`

@@ -1,0 +1,5 @@
+{
+  "type": "frame.capture.strategy.set",
+  "requestId": "req_capture_strategy_1",
+  "strategy": "screen"
+}
