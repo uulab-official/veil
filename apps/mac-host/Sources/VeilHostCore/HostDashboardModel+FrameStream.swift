@@ -102,12 +102,29 @@ extension HostDashboardModel {
         wireByteCount: Int? = nil,
         receivedAt: Date = Date()
     ) -> Bool {
+        receiveDecodedWindowFrameTile(
+            tile,
+            decodedImage: frameCompositor.decode(tile),
+            wireByteCount: wireByteCount,
+            receivedAt: receivedAt
+        )
+    }
+
+    /// `receiveWindowFrameTile(_:wireByteCount:receivedAt:)` for a tile whose pixels were decoded off the
+    /// main thread; `decodedImage` is nil when they could not be.
+    @discardableResult
+    public func receiveDecodedWindowFrameTile(
+        _ tile: WindowFrameTile,
+        decodedImage: CGImage?,
+        wireByteCount: Int? = nil,
+        receivedAt: Date = Date()
+    ) -> Bool {
         guard let index = mirrorSessions.firstIndex(where: { $0.id == tile.windowId }) else {
             return false
         }
 
         let compositeStartedAt = ContinuousClock.now
-        let outcome = frameCompositor.apply(tile)
+        let outcome = frameCompositor.apply(tile, decoded: decodedImage)
         let compositeDuration = ContinuousClock.now - compositeStartedAt
 
         switch outcome {

@@ -37,6 +37,13 @@ extension VeilHostShellApp {
 
         let channel = URLSessionFrameChannel(url: url)
         frameChannelTask = Task { @MainActor in
+            // Each window is presented once per run of tiles that arrived together, not once per tile.
+            let presentations = CoalescedMainActorFlush<String> { windowId in
+                guard let session = model.mirrorSessions.first(where: { $0.id == windowId }) else {
+                    return
+                }
+                presentWindowsAppWindowForEvent(session)
+            }
             // Same bounded-backoff discipline as the control event pump: a sustained outage must not spin
             // at the base rate forever.
             let baseRetryDelaySeconds: Double = 2
@@ -49,22 +56,25 @@ extension VeilHostShellApp {
                         retryDelaySeconds = baseRetryDelaySeconds
                         // Routed through the compositor: a tile is not a displayable frame, and a tile that
                         // cannot be composited must not present a window.
-                        let accepted = model.receiveWindowFrameTile(
-                            message.tile,
-                            wireByteCount: message.wireByteCount
-                        )
+                        let accepted = message.isDecoded
+                            ? model.receiveDecodedWindowFrameTile(
+                                message.tile,
+                                decodedImage: message.decodedImage,
+                                wireByteCount: message.wireByteCount
+                            )
+                            : model.receiveWindowFrameTile(
+                                message.tile,
+                                wireByteCount: message.wireByteCount
+                            )
                         if !accepted,
                            model.requiresFrameStreamRestartAfterTileDrop(windowId: message.tile.windowId) {
                             // A missing delta cannot be repaired by later small tiles. Restart only this
                             // HWND so the guest begins a fresh stream with a key frame.
                             _ = await model.restartFrameSubscription(windowId: message.tile.windowId)
                         }
-                        guard accepted,
-                              let session = model.mirrorSessions.first(where: { $0.id == message.tile.windowId }) else {
-                            continue
+                        if accepted {
+                            presentations.mark(message.tile.windowId)
                         }
-
-                        presentWindowsAppWindowForEvent(session)
                     }
                 } catch {
                     VeilLog.agent.notice(

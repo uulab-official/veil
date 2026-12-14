@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Receives window frames as raw binary on a dedicated connection.
@@ -13,10 +14,23 @@ public struct WindowFrameChannelMessage: Equatable, Sendable {
     public var tile: WindowFrameTile
     /// Size of the full encoded message including its header, which is what actually crossed the wire.
     public var wireByteCount: Int
+    /// The tile's pixels, decoded on the channel's own task so the main thread only composites them. Nil
+    /// when the payload did not decode; `isDecoded` is false when nobody tried.
+    public var decodedImage: CGImage?
+    public var isDecoded: Bool
 
-    public init(tile: WindowFrameTile, wireByteCount: Int) {
+    public init(tile: WindowFrameTile, wireByteCount: Int, decodedImage: CGImage? = nil, isDecoded: Bool = false) {
         self.tile = tile
         self.wireByteCount = wireByteCount
+        self.decodedImage = decodedImage
+        self.isDecoded = isDecoded
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.tile == rhs.tile
+            && lhs.wireByteCount == rhs.wireByteCount
+            && lhs.decodedImage === rhs.decodedImage
+            && lhs.isDecoded == rhs.isDecoded
     }
 }
 
@@ -150,9 +164,14 @@ public struct URLSessionFrameChannel: HostFrameChannel {
                         }
 
                         do {
+                            let tile = try VeilFrameChannelCodec.decode(data)
+                            // Inflating a key frame of a large window takes milliseconds; done here, it no
+                            // longer holds up input and drawing on the main thread.
                             let message = WindowFrameChannelMessage(
-                                tile: try VeilFrameChannelCodec.decode(data),
-                                wireByteCount: data.count
+                                tile: tile,
+                                wireByteCount: data.count,
+                                decodedImage: WindowFrameCompositor.decodePixels(of: tile),
+                                isDecoded: true
                             )
                             guard Self.yieldFrameMessage(message, to: continuation) else {
                                 return
