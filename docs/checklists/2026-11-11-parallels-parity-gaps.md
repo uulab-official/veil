@@ -660,3 +660,26 @@ Code and unit tests only; nothing was started, stopped, or opened in the user's 
 
 Still open: QMP commands still open one `nc` connection each; stop has no deadline or SIGKILL stage; a
 stale launch record's PID is not checked against the QEMU's start time.
+
+## Rendering pipeline fixes on 2026-12-14
+
+- Tile payloads are decoded on the binary frame channel's own task. Inflating a key frame of a large window
+  took milliseconds on the main thread, ahead of input and drawing; the main thread now only composites.
+- A window is presented once per run of tiles that arrived together (`CoalescedMainActorFlush`), not once
+  per tile. Each presentation replaces the window's SwiftUI root view, so a capture split into several
+  tiles rebuilt it several times.
+- `WindowFrameCompositor` keeps each window in two bitmaps that take turns. Handing out an image shared
+  the bitmap's pixels, and the next tile's draw then copied the touched pages. Tiles now go into the other
+  bitmap, which first copies only the rectangles it lacks. A same-size key frame reuses the bitmaps rather
+  than allocating new ones. Measured on a 2560x1440 surface with a caret-sized tile per frame: 150 µs per
+  frame before, 61 µs after. Each window holds up to two bitmaps instead of one.
+- Window discovery wakes on the agent's existing WinEvent signal (show, hide, restack) as well as its
+  two-second timer, at most every 250 ms. A window that opened or closed in Windows took up to two seconds
+  to appear on or leave the Mac.
+
+Still open:
+
+- Core Animation uploads each presented `CGImage` in full. Handing it an `IOSurface` the compositor draws
+  into would remove that upload, and needs checking on screen.
+- Cursor shape and hover state are not mirrored.
+- Not yet measured in the running app; the numbers above are from the compositor alone.
