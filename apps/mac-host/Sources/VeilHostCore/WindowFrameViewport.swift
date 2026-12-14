@@ -122,6 +122,21 @@ public struct WindowFrameViewport: Equatable, Sendable {
         return WindowFramePoint(x: x, y: y)
     }
 
+    /// The guest pixel nearest a view position, even one outside the drawn frame.
+    ///
+    /// For a button release or a drag that leaves the window: Windows still has to hear the release, at the
+    /// edge nearest where it happened, or it keeps the button held after the Mac let go.
+    public func clampedGuestPoint(forViewX viewX: Double, viewYFromBottom: Double) -> WindowFramePoint? {
+        let frame = visibleFrame
+        guard frame.width > 0, frame.height > 0, viewX.isFinite, viewYFromBottom.isFinite else {
+            return nil
+        }
+        return guestPoint(
+            forViewX: min(max(viewX, frame.x), frame.x + frame.width),
+            viewYFromBottom: min(max(viewYFromBottom, frame.y), frame.y + frame.height)
+        )
+    }
+
     private func clamp(_ value: Int, lower: Int, upper: Int) -> Int {
         min(max(value, lower), upper)
     }

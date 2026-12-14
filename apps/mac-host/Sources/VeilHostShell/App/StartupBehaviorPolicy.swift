@@ -44,10 +44,13 @@ enum StartupBehaviorPolicy {
         keepsWindowsRunningWithoutAsking: Bool,
         isSystemQuit: Bool
     ) -> QuitAction {
-        guard let snapshot, snapshot.state == .running, !isBusy, canSuspend else {
+        // A Windows that cannot be suspended (its NVMe system disk cannot be migrated) is still asked about:
+        // returning `.quit` for it meant the question never appeared and Windows was left running with no
+        // word, which is every Windows Veil creates today. The question then offers a shutdown instead.
+        guard let snapshot, snapshot.state == .running, !isBusy else {
             return .quit
         }
-        if snapshot.suspendOnQuit == true {
+        if snapshot.suspendOnQuit == true, canSuspend {
             return .suspend
         }
         if keepsWindowsRunningWithoutAsking || isSystemQuit {

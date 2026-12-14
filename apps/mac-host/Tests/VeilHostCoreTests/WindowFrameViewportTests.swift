@@ -24,6 +24,25 @@ struct WindowFrameViewportTests {
         #expect(viewport.guestPoint(forViewX: 500, viewYFromBottom: 50) == nil)
     }
 
+    @Test("a release outside the drawn frame still maps to its nearest edge")
+    func clampsReleasesOutsideTheFrame() {
+        let viewport = WindowFrameViewport(
+            viewWidth: 1200,
+            viewHeight: 700,
+            sourceWidth: 1000,
+            sourceHeight: 600,
+            anchoredPointsPerPixel: 1
+        )
+
+        // Right of the drawn area, and below and left of the window altogether.
+        #expect(viewport.guestPoint(forViewX: 1100, viewYFromBottom: 400) == nil)
+        #expect(viewport.clampedGuestPoint(forViewX: 1100, viewYFromBottom: 400) == WindowFramePoint(x: 999, y: 300))
+        #expect(viewport.clampedGuestPoint(forViewX: -50, viewYFromBottom: -20) == WindowFramePoint(x: 0, y: 599))
+        // Inside, it is the plain mapping.
+        #expect(viewport.clampedGuestPoint(forViewX: 500, viewYFromBottom: 400) == WindowFramePoint(x: 500, y: 300))
+        #expect(viewport.clampedGuestPoint(forViewX: .nan, viewYFromBottom: 400) == nil)
+    }
+
     @Test("converts a Windows DPI scale to points per pixel")
     func convertsWindowsScaleToPointsPerPixel() {
         #expect(WindowFrameViewport.pointsPerPixel(forWindowsScale: 1) == 1)

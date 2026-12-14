@@ -1279,6 +1279,28 @@ private final class InputCaptureNSView: NSView {
     /// How far a caption press travels before it becomes a window drag, matching a Windows drag threshold.
     private static let captionDragThreshold: CGFloat = 4
 
+    /// A key Windows was told is down, with what it was sent with, so its release matches the press.
+    private struct HeldKey {
+        let key: String
+        let windowsVirtualKey: Int
+        let modifiers: [String]
+    }
+
+    /// Keys sent down to Windows and not yet released, by Mac key code.
+    ///
+    /// A key-up carries the modifiers held when it is released, not when it was pressed. Shift released
+    /// before A sent "A up" with no Shift, so Windows kept Shift held and typed capitals until it was
+    /// pressed again. The release now repeats the press's modifiers, which the agent lets go after the key.
+    private var heldKeys: [UInt16: HeldKey] = [:]
+
+    /// Mouse buttons sent down to Windows and not yet released ("left", "right").
+    private var heldButtons: Set<String> = []
+
+    /// Where the pointer last was in the guest, for releasing a held button when the window loses focus.
+    private var lastGuestPoint: WindowFramePoint?
+
+    private var resignKeyObserver: NSObjectProtocol?
+
     override var acceptsFirstResponder: Bool { true }
 
     /// A click on a mirrored window or popup that is not key still reaches Windows, as it would there. Without
@@ -1292,6 +1314,66 @@ private final class InputCaptureNSView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)
+        observeWindowResigningKey()
+    }
+
+    /// A key or button held when the window stops being key never gets its release here: Cmd+Tab, a click on
+    /// another app, or a Mac dialog takes the events. Windows would keep it held, auto-repeating a key or
+    /// dragging with the button down, so everything still held is released as the window loses focus.
+    private func observeWindowResigningKey() {
+        if let resignKeyObserver {
+            NotificationCenter.default.removeObserver(resignKeyObserver)
+            self.resignKeyObserver = nil
+        }
+        guard let window else {
+            return
+        }
+        resignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.releaseHeldInput()
+            }
+        }
+    }
+
+    private func releaseHeldInput() {
+        guard let session, session.connectionMode == .agent else {
+            heldKeys.removeAll()
+            heldButtons.removeAll()
+            return
+        }
+        for (_, held) in heldKeys {
+            onKeyInput?(session.id, "keyUp", held.key, held.windowsVirtualKey, held.modifiers)
+        }
+        heldKeys.removeAll()
+        if let point = lastGuestPoint {
+            for button in heldButtons.sorted() {
+                onMouseInput?(session.id, "\(button)Up", point.x, point.y)
+            }
+        }
+        heldButtons.removeAll()
+    }
+
+    /// Sends a key event, pairing each release with the modifiers its press was sent with.
+    private func forwardKey(
+        _ inputEvent: String,
+        keyCode: UInt16,
+        key: String,
+        windowsVirtualKey: Int,
+        modifiers: [String],
+        session: WindowMirrorSession
+    ) {
+        if inputEvent == "keyDown" {
+            heldKeys[keyCode] = HeldKey(key: key, windowsVirtualKey: windowsVirtualKey, modifiers: modifiers)
+            onKeyInput?(session.id, inputEvent, key, windowsVirtualKey, modifiers)
+        } else if let held = heldKeys.removeValue(forKey: keyCode) {
+            onKeyInput?(session.id, inputEvent, held.key, held.windowsVirtualKey, held.modifiers)
+        } else {
+            onKeyInput?(session.id, inputEvent, key, windowsVirtualKey, modifiers)
+        }
     }
 
     /// Draws the in-progress IME composition.
@@ -1619,15 +1701,37 @@ private final class InputCaptureNSView: NSView {
 
     private func send(_ inputEvent: String, _ event: NSEvent) {
         guard let session,
-              session.connectionMode == .agent,
-              let guestPoint = guestPoint(for: event, session: session) else {
+              session.connectionMode == .agent else {
             return
         }
 
+        // A release, or a drag with a button held, is sent even outside the drawn frame, at its nearest edge.
+        // Dropping it left the button held in Windows after a text selection or drag ended outside the window.
+        let isRelease = inputEvent == "leftUp" || inputEvent == "rightUp"
+        let followsHeldButton = isRelease || (inputEvent == "move" && !heldButtons.isEmpty)
+        guard let guestPoint = guestPoint(for: event, session: session, clampedToSurface: followsHeldButton) else {
+            if isRelease {
+                heldButtons.remove(String(inputEvent.dropLast(2)))
+            }
+            return
+        }
+
+        switch inputEvent {
+        case "leftDown": heldButtons.insert("left")
+        case "rightDown": heldButtons.insert("right")
+        case "leftUp": heldButtons.remove("left")
+        case "rightUp": heldButtons.remove("right")
+        default: break
+        }
+        lastGuestPoint = guestPoint
         onMouseInput?(session.id, inputEvent, guestPoint.x, guestPoint.y)
     }
 
-    private func guestPoint(for event: NSEvent, session: WindowMirrorSession) -> WindowFramePoint? {
+    private func guestPoint(
+        for event: NSEvent,
+        session: WindowMirrorSession,
+        clampedToSurface: Bool = false
+    ) -> WindowFramePoint? {
         guard bounds.width > 0,
               bounds.height > 0 else {
             return nil
@@ -1647,6 +1751,9 @@ private final class InputCaptureNSView: NSView {
                 WindowFrameViewport.pointsPerPixel(forWindowsScale: $0.scale)
             }
         )
+        if clampedToSurface {
+            return viewport.clampedGuestPoint(forViewX: Double(point.x), viewYFromBottom: Double(point.y))
+        }
         return viewport.guestPoint(
             forViewX: Double(point.x),
             viewYFromBottom: Double(point.y)
@@ -1665,7 +1772,14 @@ private final class InputCaptureNSView: NSView {
             modifiers: macKeyboardModifiers(from: event)
         ) {
         case .virtualKey(let input):
-            onKeyInput?(session.id, inputEvent, input.key, input.windowsVirtualKey, input.modifiers)
+            forwardKey(
+                inputEvent,
+                keyCode: event.keyCode,
+                key: input.key,
+                windowsVirtualKey: input.windowsVirtualKey,
+                modifiers: input.modifiers,
+                session: session
+            )
             return true
         case .committedText(let text):
             // Punctuation and space have no virtual key in the mapper, so they used to be dropped here.
@@ -1701,7 +1815,14 @@ private final class InputCaptureNSView: NSView {
         if modifiers.contains(.option) {
             windowsModifiers.append("alt")
         }
-        onKeyInput?(session.id, inputEvent, name, virtualKey, windowsModifiers)
+        forwardKey(
+            inputEvent,
+            keyCode: event.keyCode,
+            key: name,
+            windowsVirtualKey: virtualKey,
+            modifiers: windowsModifiers,
+            session: session
+        )
         return true
     }
 

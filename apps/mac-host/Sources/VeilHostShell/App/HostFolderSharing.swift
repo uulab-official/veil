@@ -81,8 +81,10 @@ final class HostFolderSharing {
 
     /// 32 hex characters from the system RNG, within the protocol's token pattern.
     private static func makeToken() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        // The system generator traps rather than returning a weak value. `SecRandomCopyBytes`' status was
+        // ignored here, so a failure would have shared the folder behind an all-zero token.
+        var generator = SystemRandomNumberGenerator()
+        let bytes = (0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 

@@ -69,12 +69,20 @@ struct StartupBehaviorPolicyTests {
         #expect(quitAction(snapshot(state: .running, suspendOnQuit: nil)) == .ask)
     }
 
+    @Test("quitting still asks about a Windows that cannot be suspended")
+    func asksWhenSuspendIsUnavailable() {
+        // An NVMe system disk cannot be suspended; quitting used to leave that Windows running unannounced.
+        #expect(quitAction(snapshot(state: .running, suspendOnQuit: false), canSuspend: false) == .ask)
+        #expect(quitAction(snapshot(state: .running, suspendOnQuit: true), canSuspend: false) == .ask)
+        #expect(quitAction(snapshot(state: .running), canSuspend: false, keepsRunning: true) == .quit)
+        #expect(quitAction(snapshot(state: .running), canSuspend: false, isSystemQuit: true) == .quit)
+    }
+
     @Test("quitting just quits when there is nothing to ask about")
     func quitsWithoutAsking() {
         #expect(quitAction(nil) == .quit)
         #expect(quitAction(snapshot(state: .stopped, suspendOnQuit: false)) == .quit)
         #expect(quitAction(snapshot(state: .suspended, suspendOnQuit: false)) == .quit)
-        #expect(quitAction(snapshot(state: .running, suspendOnQuit: false), canSuspend: false) == .quit)
         #expect(quitAction(snapshot(state: .running), isBusy: true) == .quit)
         #expect(quitAction(snapshot(state: .running, suspendOnQuit: false), keepsRunning: true) == .quit)
         // A logout must not wait on a question.

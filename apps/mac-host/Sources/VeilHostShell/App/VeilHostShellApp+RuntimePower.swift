@@ -187,10 +187,16 @@ extension VeilHostShellApp {
             break
         }
 
+        let canSuspend = vmModel.canSuspend
         let alert = NSAlert()
         alert.messageText = String(localized: "Windows Is Still Running")
-        alert.informativeText = String(localized: "If Veil quits and leaves Windows running, Windows keeps using memory and battery in the background. Suspending saves your open Windows apps and stops Windows until you open Veil again.")
-        alert.addButton(withTitle: String(localized: "Suspend Windows"))
+        if canSuspend {
+            alert.informativeText = String(localized: "If Veil quits and leaves Windows running, Windows keeps using memory and battery in the background. Suspending saves your open Windows apps and stops Windows until you open Veil again.")
+            alert.addButton(withTitle: String(localized: "Suspend Windows"))
+        } else {
+            alert.informativeText = String(localized: "If Veil quits and leaves Windows running, Windows keeps using memory and battery in the background. This Windows cannot be suspended, so shut it down to stop it safely.")
+            alert.addButton(withTitle: String(localized: "Shut Down Windows"))
+        }
         alert.addButton(withTitle: String(localized: "Keep Running"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.showsSuppressionButton = true
@@ -199,6 +205,8 @@ extension VeilHostShellApp {
         let response = alert.runModal()
         let remembers = alert.suppressionButton?.state == .on
         switch response {
+        case .alertFirstButtonReturn where !canSuspend:
+            return await shutDownWindowsForQuit()
         case .alertFirstButtonReturn:
             if remembers, let snapshot = vmModel.snapshot {
                 // The same setting as "Suspend Windows when Veil quits".
@@ -214,6 +222,24 @@ extension VeilHostShellApp {
         default:
             return false
         }
+    }
+
+    /// Shuts Windows down as Veil quits. Returns false, keeping Veil open, when Windows is still running at
+    /// the deadline: it is usually asking to save a document, and turning it off would lose that.
+    @MainActor
+    private func shutDownWindowsForQuit() async -> Bool {
+        cancelAutomaticQuietRuntime()
+        cancelAutomaticRuntimeConnectionRecovery()
+        displayMessage = String(localized: "Shutting down Windows. Windows may ask to save changes or finish updates first.")
+        let outcome = await shutDownWindowsGracefully()
+        guard outcome?.poweredOff != false || vmModel.snapshot?.state != .running else {
+            shellNavigation.showsWindowsDesktop = true
+            activateMainWindow()
+            displayMessage = String(localized: "Windows did not shut down, so Veil stayed open. Save your work in Windows, then quit again.")
+            return false
+        }
+        await vmModel.stop()
+        return true
     }
 
     @MainActor

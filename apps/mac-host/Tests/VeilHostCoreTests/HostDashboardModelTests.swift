@@ -5531,6 +5531,25 @@ struct GuestClipboardBoundsTests {
         #expect(model.latestGuestClipboardText?.count == 200_000)
     }
 
+    @Test("accepts Windows copies again after the agent reconnects and counts from 1")
+    @MainActor
+    func acceptsClipboardAfterAgentRestart() async {
+        let model = HostDashboardModel(service: FakeDashboardService(health: .clipboardReady))
+        await model.load()
+
+        #expect(model.receiveClipboardText(clipboard(sequence: 120, text: "before restart")))
+        // An older sequence on the same connection is still a stale update.
+        #expect(model.receiveClipboardText(clipboard(sequence: 1, text: "stale")) == false)
+
+        // A restarted agent opens a new event connection and starts its own count over.
+        await model.consumeProtocolMessages(
+            from: StaticHostEventSource(messages: [], failure: URLError(.networkConnectionLost))
+        ) { _ in }
+
+        #expect(model.receiveClipboardText(clipboard(sequence: 1, text: "after restart")))
+        #expect(model.latestGuestClipboardText == "after restart")
+    }
+
     @Test("refuses an unbounded clipboard rather than truncating it")
     func refusesOversizedClipboard() async {
         let model = HostDashboardModel(service: FakeDashboardService(health: .clipboardReady))

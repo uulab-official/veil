@@ -114,6 +114,9 @@ extension HostDashboardModel {
         // A new connection may be a new agent process; its layouts describe the guest from scratch.
         GuestWindowLayoutStore.shared.reset()
         guestAnnouncesDesktopWindows = false
+        // A new agent process counts its clipboard from 1 again. Keeping the old high-water mark would drop
+        // every Windows copy after an agent restart or tools update until the count caught up.
+        lastGuestClipboardSequence = 0
         do {
             for try await message in source.eventMessages() {
                 // Only ever transitions .reconnecting -> .connected here, never touching .loading/
