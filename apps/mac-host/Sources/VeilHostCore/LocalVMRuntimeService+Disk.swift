@@ -42,6 +42,10 @@ public enum VMDiskError: Error, LocalizedError, Equatable, Sendable {
     case snapshotsNeedQCOW2
     case snapshotsNeedRunningOrStoppedWindows
     case snapshotHasNoMemoryState(String)
+    /// Windows runs from the disk, or another disk task is working on it; see ``VMDiskRunLock``.
+    case diskInUse
+    /// The lock that keeps one owner on the disk could not be taken.
+    case lockUnavailable(String)
 
     public var errorDescription: String? {
         switch self {
@@ -53,6 +57,10 @@ public enum VMDiskError: Error, LocalizedError, Equatable, Sendable {
             "Snapshots need a qcow2 disk. Convert the disk to qcow2 first."
         case .snapshotsNeedRunningOrStoppedWindows:
             "Wait until Windows is running or stopped. A suspended or starting Windows cannot take or restore snapshots."
+        case .diskInUse:
+            "Windows is running from this disk, or another disk task is still working on it. Wait until it finishes, then try again."
+        case .lockUnavailable(let reason):
+            "Veil could not lock the Windows disk for this task: \(reason)"
         case .snapshotHasNoMemoryState(let tag):
             "Snapshot '\(tag)' was taken while Windows was off, so it holds no running Windows to return to. Shut down Windows, then restore it."
         }
@@ -107,13 +115,17 @@ extension LocalVMRuntimeService: VMDiskManaging {
             throw VMDiskError.toolUnavailable
         }
 
-        let info = try diskImageTool.info(path: path)
-        try diskImageTool.grow(
-            path: path,
-            format: info.format,
-            currentBytes: info.virtualSizeBytes,
-            newSizeBytes: Int64(sizeGB) * 1_024 * 1_024 * 1_024
-        )
+        // Held across the resize so a start from the menu, the Dock, or `veil-vmctl` cannot open the disk
+        // while qemu-img rewrites its size.
+        try await VMDiskRunLock.withExclusiveAccess(toVirtualDiskPath: path) {
+            let info = try diskImageTool.info(path: path)
+            try diskImageTool.grow(
+                path: path,
+                format: info.format,
+                currentBytes: info.virtualSizeBytes,
+                newSizeBytes: Int64(sizeGB) * 1_024 * 1_024 * 1_024
+            )
+        }
         profile.diskGB = sizeGB
         try await profileStore.save(profile)
         return try await diskStatus()
@@ -154,15 +166,19 @@ extension LocalVMRuntimeService: VMDiskManaging {
             throw QEMUDiskImageError.insufficientSpace(requiredBytes: requiredBytes, availableBytes: available)
         }
 
-        // Converted under a temporary name so a failed or interrupted copy never looks like a disk.
+        // Converted under a temporary name so a failed or interrupted copy never looks like a disk. The lock
+        // keeps Windows from starting on the raw disk mid-copy, which tore the copy the profile then switched
+        // to, and keeps a second conversion from deleting this one's partial file.
         let partialURL = destinationURL.appendingPathExtension("partial")
-        try? FileManager.default.removeItem(at: partialURL)
-        do {
-            try diskImageTool.convertToQCOW2(source: sourcePath, destination: partialURL.path)
-            try FileManager.default.moveItem(at: partialURL, to: destinationURL)
-        } catch {
+        try await VMDiskRunLock.withExclusiveAccess(toVirtualDiskPath: sourcePath) {
             try? FileManager.default.removeItem(at: partialURL)
-            throw error
+            do {
+                try diskImageTool.convertToQCOW2(source: sourcePath, destination: partialURL.path)
+                try FileManager.default.moveItem(at: partialURL, to: destinationURL)
+            } catch {
+                try? FileManager.default.removeItem(at: partialURL)
+                throw error
+            }
         }
 
         profile.virtualDiskPath = destinationURL.path
@@ -235,7 +251,10 @@ extension LocalVMRuntimeService: VMDiskManaging {
             }
             _ = try await live(tag, socket)
         case .stopped, .failed, .notConfigured, .unsupported:
-            try offline(diskImageTool, path, tag)
+            // qemu-img rewrites the qcow2 tables; a QEMU opening the disk meanwhile would corrupt them.
+            try await VMDiskRunLock.withExclusiveAccess(toVirtualDiskPath: path) {
+                try offline(diskImageTool, path, tag)
+            }
         case .starting, .suspended:
             throw VMDiskError.snapshotsNeedRunningOrStoppedWindows
         }

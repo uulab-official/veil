@@ -134,6 +134,7 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
     private let suspensionRecordStore: any VMSuspensionRecordStore
     private let qmpControl: any QEMUQMPControlling
     private let agentAccessTokenFileURL: URL
+    private let runLockDirectory: URL
     private var process: Process?
     private var monitorSocketURL: URL?
     private var qmpSocketURL: URL?
@@ -150,10 +151,12 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         suspensionController: QEMUVMSuspensionController = QEMUVMSuspensionController(),
         suspensionRecordStore: (any VMSuspensionRecordStore)? = nil,
         qmpControl: any QEMUQMPControlling = QEMUQMPClient(),
-        agentAccessTokenFileURL: URL = GuestAgentAccessToken.defaultFileURL
+        agentAccessTokenFileURL: URL = GuestAgentAccessToken.defaultFileURL,
+        runLockDirectory: URL = VMDiskRunLock.defaultDirectory
     ) {
         self.fixedDiagnosticsDirectory = diagnosticsDirectory
         self.agentAccessTokenFileURL = agentAccessTokenFileURL
+        self.runLockDirectory = runLockDirectory
         self.planBuilder = planBuilder
         self.tpmEmulatorRunner = tpmEmulatorRunner
         self.processRunner = processRunner
@@ -260,6 +263,15 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             // A cold boot only: Windows reads SMBIOS as it starts, and a resumed Windows keeps the tables
             // it booted with.
             process.arguments = (process.arguments ?? []) + tokenArguments
+        }
+        // QEMU holds the disk's run lock for as long as it runs, so a second QEMU or a disk task cannot open
+        // the disk under it, even after Veil quits. Checked first only to say why a start cannot begin.
+        if let diskPath = profile.virtualDiskPath, !diskPath.isEmpty {
+            guard VMDiskRunLock.isAvailable(forVirtualDiskPath: diskPath, directory: runLockDirectory) else {
+                throw VMRuntimeError.virtualDiskBusy
+            }
+            process.arguments = (process.arguments ?? [])
+                + (try VMDiskRunLock.qemuArguments(forVirtualDiskPath: diskPath, directory: runLockDirectory))
         }
         if let extraEnvironment = plan.processEnvironment {
             process.environment = ProcessInfo.processInfo.environment.merging(extraEnvironment) { _, added in added }

@@ -140,7 +140,7 @@ extension VeilVMControl {
             serialLogPath: serialLogURL.path,
             monitorSocketPath: monitorSocketURL.path,
             qmpSocketPath: qmpSocketURL.path
-        )
+        ) + (try diskRunLockArguments(for: profile))
         try QEMUVMRuntimeBooter.startTPMEmulatorIfNeeded(plan: plan)
 
         let processOutput = try runBoundedQEMU(
@@ -253,7 +253,7 @@ extension VeilVMControl {
             bootDiskFirst: !shouldSendInstallerBootKey,
             displayMode: bootDisplayMode,
             vncDisplay: vncDisplay
-        )
+        ) + (try diskRunLockArguments(for: profile))
 
         try? FileManager.default.removeItem(at: qemuPIDURL)
         let process = Process()
@@ -772,5 +772,17 @@ extension VeilVMControl {
             shouldInterpolate: false,
             intent: .defaultIntent
         )
+    }
+
+    /// The same disk run lock the app's QEMU holds (`VMDiskRunLock`), so a QEMU started here and one started
+    /// by the app, or a disk task in the app, can never have the disk open together.
+    private static func diskRunLockArguments(for profile: VMProfile) throws -> [String] {
+        guard let diskPath = profile.virtualDiskPath, !diskPath.isEmpty else {
+            return []
+        }
+        guard VMDiskRunLock.isAvailable(forVirtualDiskPath: diskPath) else {
+            throw VMDiskError.diskInUse
+        }
+        return try VMDiskRunLock.qemuArguments(forVirtualDiskPath: diskPath)
     }
 }

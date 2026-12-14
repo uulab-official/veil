@@ -239,6 +239,8 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
     case qemuNotReady(String)
     case qemuDisplayPortUnavailable
     case qemuAlreadyRunning(pid: Int32)
+    /// Another QEMU or a Veil disk task (convert, grow, offline snapshot) owns the disk; see `VMDiskRunLock`.
+    case virtualDiskBusy
     /// QEMU exited within moments of starting: it refused an argument, could not open a file, or found
     /// the disk in use. `detail` is the end of its output.
     case qemuExitedAtLaunch(status: Int32, detail: String)
@@ -267,6 +269,8 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
             "No loopback VNC display port is available. Close stale QEMU/VNC listeners and try again."
         case let .qemuAlreadyRunning(pid):
             "QEMU is already running as PID \(pid) with the configured Windows disk attached. Shut down that VM before starting another one."
+        case .virtualDiskBusy:
+            "The Windows disk is in use by another Windows session or a disk task such as a conversion or snapshot. Wait until it finishes, then start Windows again."
         case let .qemuExitedAtLaunch(status, detail):
             detail.isEmpty
                 ? "QEMU stopped right after starting (exit status \(status))."

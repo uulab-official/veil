@@ -19,12 +19,16 @@ extension LocalVMRuntimeService {
 
         if let diskPath = profile.virtualDiskPath, !diskPath.isEmpty {
             let vmDirectory = URL(fileURLWithPath: diskPath).deletingLastPathComponent()
-            for url in [
-                URL(fileURLWithPath: diskPath),
-                vmDirectory.appendingPathComponent("uefi-vars.fd"),
-                vmDirectory.appendingPathComponent("tpm", isDirectory: true)
-            ] where FileManager.default.fileExists(atPath: url.path) {
-                try installationDiscarder(url)
+            // Not while a QEMU still has the disk open: the snapshot can say stopped for one that `veil-vmctl`
+            // started or that outlived its record.
+            try await VMDiskRunLock.withExclusiveAccess(toVirtualDiskPath: diskPath) {
+                for url in [
+                    URL(fileURLWithPath: diskPath),
+                    vmDirectory.appendingPathComponent("uefi-vars.fd"),
+                    vmDirectory.appendingPathComponent("tpm", isDirectory: true)
+                ] where FileManager.default.fileExists(atPath: url.path) {
+                    try installationDiscarder(url)
+                }
             }
         }
         // A saved session belongs to the disk being discarded and must never be resumed onto the new one.
