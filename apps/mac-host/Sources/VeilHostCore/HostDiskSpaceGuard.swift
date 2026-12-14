@@ -138,6 +138,19 @@ public enum HostDiskSpaceGuard {
             return .unchanged
         }
 
+        // Held for the status read and the command it decides, so stalled-runtime recovery or a suspend cannot
+        // change Windows' run state in between.
+        return await QEMUControlGate.shared.withExclusiveControl(socketPath: socketPath) {
+            await apply(need, availableBytes: available, socketPath: socketPath, qmp: qmp)
+        }
+    }
+
+    private static func apply(
+        _ need: Need,
+        availableBytes available: Int64,
+        socketPath: String,
+        qmp: any QEMUQMPControlling
+    ) async -> Outcome {
         let status: String?
         do {
             status = try await qmp.run(.queryStatus, socketPath: socketPath, idleTimeoutSeconds: 1).statusReturn
@@ -156,8 +169,15 @@ public enum HostDiskSpaceGuard {
             do {
                 try await qmp.run(.stop, socketPath: socketPath)
             } catch {
-                VeilLog.runtime.error("Disk space guard could not pause Windows: \(String(describing: error))")
-                return .unchanged
+                // QEMU serves one QMP connection at a time, so a `stop` that timed out here can still run
+                // once the connection ahead of it closes. Reporting no pause then left Windows paused with
+                // nothing in Veil owning the pause or ever continuing it. This status read queues behind the
+                // `stop`, so a `paused` answer means it ran and the pause is the guard's.
+                let after = try? await qmp.run(.queryStatus, socketPath: socketPath, idleTimeoutSeconds: 2).statusReturn
+                guard after == "paused" else {
+                    VeilLog.runtime.error("Disk space guard could not pause Windows: \(String(describing: error))")
+                    return .unchanged
+                }
             }
             VeilLog.runtime.notice(
                 "Paused Windows: \(available / 1_048_576, privacy: .public) MB free on the volume holding its disk."

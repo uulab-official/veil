@@ -110,6 +110,9 @@ public enum VMSuspensionError: Error, LocalizedError, Equatable, Sendable {
     /// even if it is. Distinguished from ``machineConfigurationChanged`` so the message does not blame
     /// a configuration the user never touched.
     case machineFingerprintSchemeSuperseded(stored: String)
+    /// QEMU took `cont` but never reported Windows running, so the saved stream may not have loaded. The
+    /// stream is kept for another try.
+    case memoryStateLoadUnconfirmed(latestStatus: String)
 
     /// True when the saved session can never be resumed, however often it is tried: the machine it was
     /// saved from is not the one Veil would start now, or the saved state is gone. Starting Windows then
@@ -120,7 +123,7 @@ public enum VMSuspensionError: Error, LocalizedError, Equatable, Sendable {
              .machineFingerprintSchemeSuperseded:
             true
         case .runtimeNotRunning, .qmpUnavailable, .memoryStateSaveRejected, .memoryStateSaveFailed,
-             .memoryStateSaveTimedOut:
+             .memoryStateSaveTimedOut, .memoryStateLoadUnconfirmed:
             false
         }
     }
@@ -143,6 +146,8 @@ public enum VMSuspensionError: Error, LocalizedError, Equatable, Sendable {
             "The suspended Windows VM memory state file is missing: \(path). Start the VM instead of resuming it."
         case .machineConfigurationChanged(let expected, let actual):
             "The Windows VM configuration changed since it was suspended (expected \(expected), found \(actual)). Discard the suspended state and start the VM instead."
+        case .memoryStateLoadUnconfirmed(let latestStatus):
+            "Windows did not report running after its saved session was loaded (last reported state '\(latestStatus)'). The saved session was kept, so you can try resuming again."
         case .machineFingerprintSchemeSuperseded(let stored):
             "This session was suspended by an earlier version of Veil that recorded the machine differently (\(stored)), so Veil cannot prove the machine is unchanged. Your Windows configuration is probably fine, but resuming without that proof risks corrupting the guest. Start the VM normally; this only affects sessions suspended before the upgrade."
         }
@@ -307,6 +312,30 @@ public struct QEMUVMSuspensionController: Sendable {
             throw VMSuspensionError.qmpUnavailable
         }
 
+        // Held through the save, so the disk space guard or stalled-runtime recovery cannot pause or continue
+        // Windows while its memory is being written out.
+        return try await QEMUControlGate.shared.withExclusiveControl(socketPath: qmpSocketPath) {
+            try await saveAndQuit(
+                launchRecord: launchRecord,
+                planArguments: planArguments,
+                virtualDiskPath: virtualDiskPath,
+                stateFilePath: stateFilePath,
+                qmpSocketPath: qmpSocketPath,
+                pollAttempts: pollAttempts,
+                pollIntervalNanoseconds: pollIntervalNanoseconds
+            )
+        }
+    }
+
+    private func saveAndQuit(
+        launchRecord: QEMULaunchRecord,
+        planArguments: [String],
+        virtualDiskPath: String?,
+        stateFilePath: String,
+        qmpSocketPath: String,
+        pollAttempts: Int,
+        pollIntervalNanoseconds: UInt64
+    ) async throws -> VMSuspensionRecord {
         // Pausing first makes the migration converge immediately: there is no dirty-page race to
         // chase because the guest is not running while the stream is written. QEMU can process the
         // state change just before the transport timeout, so verify the resulting state before
@@ -395,9 +424,11 @@ public struct QEMUVMSuspensionController: Sendable {
     public func resumeLoadedMachine(
         qmpSocketPath: String,
         socketWaitAttempts: Int = 60,
-        socketWaitIntervalNanoseconds: UInt64 = 250_000_000
+        socketWaitIntervalNanoseconds: UInt64 = 250_000_000,
+        runningWaitAttempts: Int = 240
     ) async throws {
         var lastError: any Error = VMSuspensionError.qmpUnavailable
+        var continued = false
         for attempt in 0..<max(1, socketWaitAttempts) {
             if attempt > 0 {
                 await sleeper(socketWaitIntervalNanoseconds)
@@ -407,13 +438,32 @@ public struct QEMUVMSuspensionController: Sendable {
                 // `-incoming` QEMU starts paused with the stream already applied, so `cont` is what
                 // actually hands the CPU back to Windows.
                 try await qmp.run(.cont, socketPath: qmpSocketPath)
-                return
+                continued = true
+                break
             } catch {
                 lastError = error
             }
         }
+        guard continued else {
+            throw lastError
+        }
 
-        throw lastError
+        // While the stream is still loading QEMU answers `cont` at once and only schedules the start, so
+        // that answer does not show the session loaded. The caller deletes the saved stream once this
+        // returns; doing that on `cont` alone lost the session for good when the load then failed.
+        var latestStatus = "unknown"
+        for attempt in 0..<max(1, runningWaitAttempts) {
+            if attempt > 0 {
+                await sleeper(socketWaitIntervalNanoseconds)
+            }
+            if let status = try? await qmp.run(.queryStatus, socketPath: qmpSocketPath).statusReturn {
+                latestStatus = status
+                if status == "running" {
+                    return
+                }
+            }
+        }
+        throw VMSuspensionError.memoryStateLoadUnconfirmed(latestStatus: latestStatus)
     }
 
     public func runState(qmpSocketPath: String) async -> String? {

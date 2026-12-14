@@ -465,7 +465,17 @@ struct QEMUVMSuspensionControllerTests {
         try await controller.resumeLoadedMachine(qmpSocketPath: "/tmp/veil.qmp.sock")
 
         let executed = await qmp.executeNames
-        #expect(executed == ["cont"])
+        #expect(executed == ["cont", "query-status"])
+    }
+
+    @Test("keeps the saved session when Windows never reports running after the load")
+    func refusesAnUnconfirmedLoad() async throws {
+        let qmp = FakeQMPControl(statusAfterCont: "inmigrate")
+        let controller = QEMUVMSuspensionController(qmp: qmp, sleeper: { _ in })
+
+        await #expect(throws: VMSuspensionError.memoryStateLoadUnconfirmed(latestStatus: "inmigrate")) {
+            try await controller.resumeLoadedMachine(qmpSocketPath: "/tmp/veil.qmp.sock", runningWaitAttempts: 3)
+        }
     }
 
     @Test("retries the resume handshake while the QMP socket is still appearing")
@@ -480,7 +490,8 @@ struct QEMUVMSuspensionControllerTests {
         )
 
         let executed = await qmp.executeNames
-        #expect(executed.count == 4)
+        #expect(executed.count == 5)
+        #expect(executed.last == "query-status")
     }
 }
 
@@ -925,14 +936,18 @@ private actor FakeQMPControl: QEMUQMPControlling {
     private var monitorTexts: [String]
     private var failuresBeforeSuccess: Int
     private var initialError: QEMUQMPClientError?
+    private let statusAfterCont: String
+    private var continued = false
     private(set) var executeNames: [String] = []
 
     init(
         migrationStatuses: [String] = ["completed"],
         monitorTexts: [String] = [],
         failuresBeforeSuccess: Int = 0,
-        initialError: QEMUQMPClientError? = nil
+        initialError: QEMUQMPClientError? = nil,
+        statusAfterCont: String = "running"
     ) {
+        self.statusAfterCont = statusAfterCont
         self.migrationStatuses = migrationStatuses
         self.monitorTexts = monitorTexts
         self.failuresBeforeSuccess = failuresBeforeSuccess
@@ -963,7 +978,11 @@ private actor FakeQMPControl: QEMUQMPControlling {
                 let status = migrationStatuses.isEmpty ? "active" : migrationStatuses.removeFirst()
                 replies.append(QEMUQMPReply(id: nil, isSuccess: true, statusReturn: status))
             case .queryStatus:
-                replies.append(QEMUQMPReply(id: nil, isSuccess: true, statusReturn: "paused", isRunning: false))
+                let status = continued ? statusAfterCont : "paused"
+                replies.append(QEMUQMPReply(id: nil, isSuccess: true, statusReturn: status, isRunning: status == "running"))
+            case .cont:
+                continued = true
+                replies.append(QEMUQMPReply(id: nil, isSuccess: true))
             case .humanMonitor:
                 let text = monitorTexts.isEmpty ? "" : monitorTexts.removeFirst()
                 replies.append(QEMUQMPReply(id: nil, isSuccess: true, textReturn: text))

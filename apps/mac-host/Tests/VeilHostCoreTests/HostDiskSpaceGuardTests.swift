@@ -102,6 +102,20 @@ struct HostDiskSpaceGuardTests {
         #expect(await check(qmp: qmp, available: Self.gib, pausedByGuard: false) == .unchanged)
     }
 
+    @Test("A pause whose reply timed out but that QEMU ran belongs to the guard")
+    func timedOutPauseThatRanIsOwned() async {
+        // QEMU serves one QMP connection at a time, so a `stop` can run after its own connection gave up.
+        let qmp = StatusQMP(status: "running", timesOut: .stop, statusAfterStop: "paused")
+        #expect(await check(qmp: qmp, available: Self.gib, pausedByGuard: false) == .paused(availableBytes: Self.gib))
+        #expect(await qmp.commands == [.queryStatus, .stop, .queryStatus])
+    }
+
+    @Test("A pause that timed out and did not run changes nothing")
+    func timedOutPauseThatDidNotRun() async {
+        let qmp = StatusQMP(status: "running", timesOut: .stop)
+        #expect(await check(qmp: qmp, available: Self.gib, pausedByGuard: false) == .unchanged)
+    }
+
     private static let record = QEMULaunchRecord(
         pid: 4242,
         executablePath: "/usr/bin/true",
@@ -129,11 +143,21 @@ struct HostDiskSpaceGuardTests {
 private actor StatusQMP: QEMUQMPControlling {
     private let status: String
     private let refuses: QEMUQMPCommand?
+    private let timesOut: QEMUQMPCommand?
+    private let statusAfterStop: String?
+    private var stopSent = false
     private(set) var commands: [QEMUQMPCommand] = []
 
-    init(status: String, refuses: QEMUQMPCommand? = nil) {
+    init(
+        status: String,
+        refuses: QEMUQMPCommand? = nil,
+        timesOut: QEMUQMPCommand? = nil,
+        statusAfterStop: String? = nil
+    ) {
         self.status = status
         self.refuses = refuses
+        self.timesOut = timesOut
+        self.statusAfterStop = statusAfterStop
     }
 
     func execute(
@@ -142,11 +166,18 @@ private actor StatusQMP: QEMUQMPControlling {
         idleTimeoutSeconds: Int
     ) async throws -> [QEMUQMPReply] {
         self.commands.append(contentsOf: commands)
+        if commands.contains(.stop) {
+            stopSent = true
+        }
+        if let timesOut, commands.contains(timesOut) {
+            throw QEMUQMPClientError.noReply(command: "stop")
+        }
+        let currentStatus = stopSent ? (statusAfterStop ?? status) : status
         return commands.map { command in
             if command == refuses {
                 return QEMUQMPReply(id: nil, isSuccess: false, errorClass: "GenericError", errorMessage: "refused")
             }
-            return QEMUQMPReply(id: nil, isSuccess: true, statusReturn: command == .queryStatus ? status : nil)
+            return QEMUQMPReply(id: nil, isSuccess: true, statusReturn: command == .queryStatus ? currentStatus : nil)
         }
     }
 }
