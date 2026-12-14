@@ -223,6 +223,9 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         incomingMemoryStatePath: String?
     ) async throws -> VMRuntimeState {
         let isResuming = incomingMemoryStatePath != nil
+        // A cold boot only: Windows reads SMBIOS as it starts, and a resumed Windows keeps the tables it
+        // booted with. Settled before anything is started, so a failure leaves nothing running.
+        let tokenArguments = isResuming ? [] : try agentAccessTokenArguments()
         let plan = try planBuilder(profile)
         let readiness = QEMUWindowsReadinessDoctor().makeReport(profile: profile, plan: plan)
         guard readiness.overallState == .ready else {
@@ -259,11 +262,7 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             vncSocketPath: vncSocketURL?.path,
             incomingMemoryStatePath: incomingMemoryStatePath
         )
-        if !isResuming, let tokenArguments = agentAccessTokenArguments() {
-            // A cold boot only: Windows reads SMBIOS as it starts, and a resumed Windows keeps the tables
-            // it booted with.
-            process.arguments = (process.arguments ?? []) + tokenArguments
-        }
+        process.arguments = (process.arguments ?? []) + tokenArguments
         // QEMU holds the disk's run lock for as long as it runs, so a second QEMU or a disk task cannot open
         // the disk under it, even after Veil quits. Checked first only to say why a start cannot begin.
         if let diskPath = profile.virtualDiskPath, !diskPath.isEmpty {
@@ -317,15 +316,15 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         return .running
     }
 
-    /// The arguments that hand Windows the agent token, or nil when it could not be stored; Windows then
-    /// starts without one and its agent accepts connections as before.
-    private func agentAccessTokenArguments() -> [String]? {
+    /// The arguments that hand Windows the agent token. A Windows started without one has an agent that any
+    /// account on the Mac can drive, so the start stops when the token cannot be stored.
+    private func agentAccessTokenArguments() throws -> [String] {
         do {
             _ = try GuestAgentAccessToken.loadOrCreate(fileURL: agentAccessTokenFileURL)
             return GuestAgentAccessToken.smbiosArguments(fileURL: agentAccessTokenFileURL)
         } catch {
             VeilLog.runtime.error("Could not store the Windows agent token: \(String(describing: error))")
-            return nil
+            throw VMRuntimeError.agentTokenUnavailable(String(describing: error))
         }
     }
 

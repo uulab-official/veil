@@ -140,7 +140,7 @@ extension VeilVMControl {
             serialLogPath: serialLogURL.path,
             monitorSocketPath: monitorSocketURL.path,
             qmpSocketPath: qmpSocketURL.path
-        ) + (try diskRunLockArguments(for: profile))
+        ) + (try diskRunLockArguments(for: profile)) + (try agentTokenArguments())
         try QEMUVMRuntimeBooter.startTPMEmulatorIfNeeded(plan: plan)
 
         let processOutput = try runBoundedQEMU(
@@ -253,7 +253,7 @@ extension VeilVMControl {
             bootDiskFirst: !shouldSendInstallerBootKey,
             displayMode: bootDisplayMode,
             vncDisplay: vncDisplay
-        ) + (try diskRunLockArguments(for: profile))
+        ) + (try diskRunLockArguments(for: profile)) + (try agentTokenArguments())
 
         try? FileManager.default.removeItem(at: qemuPIDURL)
         let process = Process()
@@ -776,6 +776,13 @@ extension VeilVMControl {
 
     /// The same disk run lock the app's QEMU holds (`VMDiskRunLock`), so a QEMU started here and one started
     /// by the app, or a disk task in the app, can never have the disk open together.
+    /// The agent token for the Windows that starts, as the app hands it over; see `GuestAgentAccessToken`.
+    /// Without it the agent accepts connections from any account on the Mac.
+    private static func agentTokenArguments() throws -> [String] {
+        _ = try GuestAgentAccessToken.loadOrCreate()
+        return GuestAgentAccessToken.smbiosArguments()
+    }
+
     private static func diskRunLockArguments(for profile: VMProfile) throws -> [String] {
         guard let diskPath = profile.virtualDiskPath, !diskPath.isEmpty else {
             return []

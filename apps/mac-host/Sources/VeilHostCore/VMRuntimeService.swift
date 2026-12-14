@@ -241,6 +241,8 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
     case qemuAlreadyRunning(pid: Int32)
     /// Another QEMU or a Veil disk task (convert, grow, offline snapshot) owns the disk; see `VMDiskRunLock`.
     case virtualDiskBusy
+    /// The agent token could not be stored; see `GuestAgentAccessToken`.
+    case agentTokenUnavailable(String)
     /// QEMU exited within moments of starting: it refused an argument, could not open a file, or found
     /// the disk in use. `detail` is the end of its output.
     case qemuExitedAtLaunch(status: Int32, detail: String)
@@ -271,6 +273,8 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
             "QEMU is already running as PID \(pid) with the configured Windows disk attached. Shut down that VM before starting another one."
         case .virtualDiskBusy:
             "The Windows disk is in use by another Windows session or a disk task such as a conversion or snapshot. Wait until it finishes, then start Windows again."
+        case let .agentTokenUnavailable(detail):
+            "Veil could not store the key that keeps other Mac accounts off the Windows agent, so Windows was not started. Check that Veil can write to its Application Support folder. (\(detail))"
         case let .qemuExitedAtLaunch(status, detail):
             detail.isEmpty
                 ? "QEMU stopped right after starting (exit status \(status))."
