@@ -158,6 +158,17 @@ public sealed class AgentSession
             WindowActivity?.Invoke(activeWindowId);
         }
 
+        // A host older than this agent's minimum cannot be served; a newer host speaks this agent's version.
+        if (request["protocolVersion"] is JsonValue versionValue
+            && versionValue.TryGetValue<int>(out var hostVersion)
+            && !ProtocolVersions.AcceptsPeer(hostVersion))
+        {
+            return AgentReplies.Direct(ErrorResponse(
+                requestId,
+                "unsupported_protocol_version",
+                $"This Veil Tools speaks protocol {ProtocolVersions.Minimum}-{ProtocolVersions.Current}; the host sent {hostVersion}. Update Veil on the Mac."));
+        }
+
         try
         {
             return type switch
@@ -196,14 +207,14 @@ public sealed class AgentSession
                 {
                     ["type"] = MessageTypes.TimeSyncRepairResponse,
                     ["requestId"] = requestId,
-                    ["protocolVersion"] = 1,
+                    ["protocolVersion"] = ProtocolVersions.Current,
                     ["repair"] = timeSyncRepair.Start()
                 }),
                 MessageTypes.GpuDriverInstallRequest => AgentReplies.Direct(new JsonObject
                 {
                     ["type"] = MessageTypes.GpuDriverInstallResponse,
                     ["requestId"] = requestId,
-                    ["protocolVersion"] = 1,
+                    ["protocolVersion"] = ProtocolVersions.Current,
                     ["install"] = gpuDriverInstall.Start()
                 }),
                 MessageTypes.AppearanceSetRequest => HandleAppearanceSetRequest(request, requestId),
@@ -244,7 +255,7 @@ public sealed class AgentSession
         {
             ["type"] = MessageTypes.ToolsUpdateResponse,
             ["requestId"] = requestId,
-            ["protocolVersion"] = 1,
+            ["protocolVersion"] = ProtocolVersions.Current,
             ["accepted"] = true,
             ["entryPoint"] = result.EntryPoint
         });
@@ -1177,7 +1188,7 @@ public sealed class AgentSession
         {
             ["type"] = MessageTypes.AgentHealthResponse,
             ["requestId"] = requestId,
-            ["protocolVersion"] = 1,
+            ["protocolVersion"] = ProtocolVersions.Current,
             ["agentVersion"] = AgentBuild.Version,
             ["os"] = "windows-arm64",
             ["session"] = new JsonObject
@@ -1359,7 +1370,7 @@ public sealed class AgentSession
         {
             ["type"] = MessageTypes.SharedFolderResponse,
             ["requestId"] = requestId,
-            ["protocolVersion"] = 1,
+            ["protocolVersion"] = ProtocolVersions.Current,
             ["sharedFolder"] = status
         });
     }
@@ -1370,7 +1381,7 @@ public sealed class AgentSession
         {
             ["type"] = MessageTypes.TimeSyncResponse,
             ["requestId"] = requestId,
-            ["protocolVersion"] = 1,
+            ["protocolVersion"] = ProtocolVersions.Current,
             ["timeSync"] = timeSync.Handle(request)
         });
     }
@@ -1429,7 +1440,7 @@ public sealed class AgentSession
     {
         ["type"] = type,
         ["requestId"] = requestId,
-        ["protocolVersion"] = 1,
+        ["protocolVersion"] = ProtocolVersions.Current,
         ["hostFolder"] = new JsonObject
         {
             ["isMounted"] = isMounted,
@@ -1502,7 +1513,7 @@ public sealed class AgentSession
         {
             ["type"] = MessageTypes.VisualEffectsSetResponse,
             ["requestId"] = requestId,
-            ["protocolVersion"] = 1,
+            ["protocolVersion"] = ProtocolVersions.Current,
             ["visualEffects"] = status
         });
     }
@@ -1538,7 +1549,7 @@ public sealed class AgentSession
         {
             ["type"] = MessageTypes.AppearanceSetResponse,
             ["requestId"] = requestId,
-            ["protocolVersion"] = 1,
+            ["protocolVersion"] = ProtocolVersions.Current,
             ["appearance"] = status
         });
     }
@@ -1554,7 +1565,7 @@ public sealed class AgentSession
         {
             ["type"] = MessageTypes.NotificationListenerResponse,
             ["requestId"] = requestId,
-            ["protocolVersion"] = 1,
+            ["protocolVersion"] = ProtocolVersions.Current,
             ["accepted"] = status["canListen"]?.GetValue<bool>() == true,
             ["notificationListener"] = status
         });

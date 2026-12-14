@@ -157,6 +157,41 @@ public class AgentSessionHealthTests
     }
 
     [Fact]
+    public async Task RefusesAHostOlderThanTheMinimumProtocol()
+    {
+        var session = new AgentSession(new NoOpWindowsDesktop(), new NoOpFrameCapture(), new FakePackageIdentityProbe(true));
+
+        var replies = await session.HandleAsync(new JsonObject
+        {
+            ["type"] = MessageTypes.AgentHealthRequest,
+            ["requestId"] = "req_health",
+            ["protocolVersion"] = ProtocolVersions.Minimum - 1
+        });
+
+        var response = Assert.Single(replies.DirectReplies);
+        Assert.Equal(MessageTypes.Error, response["type"]!.GetValue<string>());
+        Assert.Equal("unsupported_protocol_version", response["code"]!.GetValue<string>());
+        Assert.Equal("req_health", response["requestId"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AnswersANewerHostInItsOwnVersion()
+    {
+        var session = new AgentSession(new NoOpWindowsDesktop(), new NoOpFrameCapture(), new FakePackageIdentityProbe(true));
+
+        var replies = await session.HandleAsync(new JsonObject
+        {
+            ["type"] = MessageTypes.AgentHealthRequest,
+            ["requestId"] = "req_health",
+            ["protocolVersion"] = ProtocolVersions.Current + 1
+        });
+
+        var response = Assert.Single(replies.DirectReplies);
+        Assert.Equal(MessageTypes.AgentHealthResponse, response["type"]!.GetValue<string>());
+        Assert.Equal(ProtocolVersions.Current, response["protocolVersion"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task HealthResponseIncludesNotificationListenerStatus()
     {
         var session = new AgentSession(

@@ -102,7 +102,7 @@ test("windows agent listens without HttpListener URL ACL requirements", async ()
 });
 
 test("windows agent supports host controlled frame stream subscribe and unsubscribe", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const session = await readFile(resolve(agentRoot, "src/VeilAgent/AgentSession.cs"), "utf8");
   const server = await readFile(resolve(agentRoot, "src/VeilAgent/WebSocketAgentServer.cs"), "utf8");
 
@@ -127,7 +127,7 @@ test("windows agent marks popups and their owners on window.created", async () =
 });
 
 test("windows agent accepts host window close requests", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const desktopInterface = await readFile(resolve(agentRoot, "src/VeilAgent/IWindowsDesktop.cs"), "utf8");
   const desktop = await readFile(resolve(agentRoot, "src/VeilAgent/WindowsDesktop.cs"), "utf8");
   const session = await readFile(resolve(agentRoot, "src/VeilAgent/AgentSession.cs"), "utf8");
@@ -144,7 +144,7 @@ test("windows agent accepts host window close requests", async () => {
 });
 
 test("windows agent accepts host window focus requests", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const desktopInterface = await readFile(resolve(agentRoot, "src/VeilAgent/IWindowsDesktop.cs"), "utf8");
   const desktop = await readFile(resolve(agentRoot, "src/VeilAgent/WindowsDesktop.cs"), "utf8");
   const session = await readFile(resolve(agentRoot, "src/VeilAgent/AgentSession.cs"), "utf8");
@@ -161,7 +161,7 @@ test("windows agent accepts host window focus requests", async () => {
 });
 
 test("windows agent propagates mirrored window resize to the real HWND", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const desktopInterface = await readFile(resolve(agentRoot, "src/VeilAgent/IWindowsDesktop.cs"), "utf8");
   const desktop = await readFile(resolve(agentRoot, "src/VeilAgent/WindowsDesktop.cs"), "utf8");
   const models = await readFile(resolve(agentRoot, "src/VeilAgent/WindowModels.cs"), "utf8");
@@ -181,7 +181,7 @@ test("windows agent propagates mirrored window resize to the real HWND", async (
 });
 
 test("windows agent accepts host mouse input events", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const desktopInterface = await readFile(resolve(agentRoot, "src/VeilAgent/IWindowsDesktop.cs"), "utf8");
   const desktop = await readFile(resolve(agentRoot, "src/VeilAgent/WindowsDesktop.cs"), "utf8");
   const models = await readFile(resolve(agentRoot, "src/VeilAgent/WindowModels.cs"), "utf8");
@@ -209,7 +209,7 @@ test("windows agent accepts host mouse input events", async () => {
 });
 
 test("windows agent accepts host key input events", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const desktopInterface = await readFile(resolve(agentRoot, "src/VeilAgent/IWindowsDesktop.cs"), "utf8");
   const desktop = await readFile(resolve(agentRoot, "src/VeilAgent/WindowsDesktop.cs"), "utf8");
   const models = await readFile(resolve(agentRoot, "src/VeilAgent/WindowModels.cs"), "utf8");
@@ -278,7 +278,7 @@ test("windows agent sends only the region of a window that changed", async () =>
 });
 
 test("windows agent skips redundant frame encodes and proves liveness instead", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const captureInterface = await readFile(resolve(agentRoot, "src/VeilAgent/IWindowFrameCapture.cs"), "utf8");
   const capture = await readFile(resolve(agentRoot, "src/VeilAgent/GdiWindowFrameCapture.cs"), "utf8");
   const differ = await readFile(resolve(agentRoot, "src/VeilAgent/WindowFrameDiffer.cs"), "utf8");
@@ -310,7 +310,7 @@ test("windows agent skips redundant frame encodes and proves liveness instead", 
 });
 
 test("windows agent accepts committed Unicode text input", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const desktopInterface = await readFile(resolve(agentRoot, "src/VeilAgent/IWindowsDesktop.cs"), "utf8");
   const desktop = await readFile(resolve(agentRoot, "src/VeilAgent/WindowsDesktop.cs"), "utf8");
   const models = await readFile(resolve(agentRoot, "src/VeilAgent/WindowModels.cs"), "utf8");
@@ -347,7 +347,7 @@ test("windows agent foregrounds the HWND before forwarding host input", async ()
 });
 
 test("windows agent accepts host clipboard text updates", async () => {
-  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8");
+  const messageTypes = await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8");
   const desktopInterface = await readFile(resolve(agentRoot, "src/VeilAgent/IWindowsDesktop.cs"), "utf8");
   const desktop = await readFile(resolve(agentRoot, "src/VeilAgent/WindowsDesktop.cs"), "utf8");
   const session = await readFile(resolve(agentRoot, "src/VeilAgent/AgentSession.cs"), "utf8");
@@ -418,8 +418,8 @@ test("windows agent wires package-gated Windows notification listener", async ()
   assert.match(models, /MessageTypes\.NotificationReceived/);
   assert.match(models, /NotificationReceived/);
   assert.match(session, /\["accepted"\]\s*=\s*status\["canListen"\]/);
-  assert.match(await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8"), /NotificationListenerRequest\s*=\s*"notification\.listener\.request"/);
-  assert.match(await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.cs"), "utf8"), /NotificationListenerResponse\s*=\s*"notification\.listener\.response"/);
+  assert.match(await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8"), /NotificationListenerRequest\s*=\s*"notification\.listener\.request"/);
+  assert.match(await readFile(resolve(agentRoot, "src/VeilAgent/MessageTypes.g.cs"), "utf8"), /NotificationListenerResponse\s*=\s*"notification\.listener\.response"/);
 });
 
 test("windows agent broadcasts guest clipboard text changes without host echo loops", async () => {
