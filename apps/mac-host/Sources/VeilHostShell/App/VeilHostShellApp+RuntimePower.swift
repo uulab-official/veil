@@ -183,6 +183,12 @@ extension VeilHostShellApp {
         case .suspend:
             await suspendWindowsForQuit()
             return true
+        case .shutDown:
+            // Bounded well below the normal shutdown wait so a logout is not held up for minutes.
+            return await shutDownWindowsForQuit(
+                toolsTimeout: Self.systemQuitShutdownSeconds,
+                powerButtonTimeout: Self.systemQuitShutdownSeconds
+            )
         case .ask:
             break
         }
@@ -226,12 +232,18 @@ extension VeilHostShellApp {
 
     /// Shuts Windows down as Veil quits. Returns false, keeping Veil open, when Windows is still running at
     /// the deadline: it is usually asking to save a document, and turning it off would lose that.
+    ///
+    /// For a logout or Mac restart, a Windows still running at the deadline cancels it the same way: Windows is
+    /// then usually waiting on an unsaved document, which the power cut at the end of the session would lose.
     @MainActor
-    private func shutDownWindowsForQuit() async -> Bool {
+    private func shutDownWindowsForQuit(
+        toolsTimeout: TimeInterval = GracefulWindowsShutdown.toolsShutdownSeconds,
+        powerButtonTimeout: TimeInterval = GracefulWindowsShutdown.powerButtonSeconds
+    ) async -> Bool {
         cancelAutomaticQuietRuntime()
         cancelAutomaticRuntimeConnectionRecovery()
         displayMessage = String(localized: "Shutting down Windows. Windows may ask to save changes or finish updates first.")
-        let outcome = await shutDownWindowsGracefully()
+        let outcome = await shutDownWindowsGracefully(toolsTimeout: toolsTimeout, powerButtonTimeout: powerButtonTimeout)
         guard outcome?.poweredOff != false || vmModel.snapshot?.state != .running else {
             shellNavigation.showsWindowsDesktop = true
             activateMainWindow()
@@ -384,8 +396,14 @@ extension VeilHostShellApp {
 
     /// Shuts Windows down before the VM is turned off; see `GracefulWindowsShutdown`. Nil when Windows
     /// was not running, so there was nothing to shut down.
+    /// How long a logout or Mac restart waits for Windows to shut down before giving up on the quit.
+    static let systemQuitShutdownSeconds: TimeInterval = 60
+
     @MainActor
-    func shutDownWindowsGracefully() async -> GracefulWindowsShutdown.Outcome? {
+    func shutDownWindowsGracefully(
+        toolsTimeout: TimeInterval = GracefulWindowsShutdown.toolsShutdownSeconds,
+        powerButtonTimeout: TimeInterval = GracefulWindowsShutdown.powerButtonSeconds
+    ) async -> GracefulWindowsShutdown.Outcome? {
         guard vmModel.snapshot?.state == .running else {
             return nil
         }
@@ -399,7 +417,9 @@ extension VeilHostShellApp {
             },
             pressPowerButton: { await vmModel.pressPowerButton() },
             isStillRunning: probes.isStillRunning,
-            hasFinishedShuttingDown: probes.hasFinishedShuttingDown
+            hasFinishedShuttingDown: probes.hasFinishedShuttingDown,
+            toolsTimeout: toolsTimeout,
+            powerButtonTimeout: powerButtonTimeout
         )
     }
 

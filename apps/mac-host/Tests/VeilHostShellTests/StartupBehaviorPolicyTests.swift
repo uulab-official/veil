@@ -75,7 +75,6 @@ struct StartupBehaviorPolicyTests {
         #expect(quitAction(snapshot(state: .running, suspendOnQuit: false), canSuspend: false) == .ask)
         #expect(quitAction(snapshot(state: .running, suspendOnQuit: true), canSuspend: false) == .ask)
         #expect(quitAction(snapshot(state: .running), canSuspend: false, keepsRunning: true) == .quit)
-        #expect(quitAction(snapshot(state: .running), canSuspend: false, isSystemQuit: true) == .quit)
     }
 
     @Test("quitting just quits when there is nothing to ask about")
@@ -85,8 +84,15 @@ struct StartupBehaviorPolicyTests {
         #expect(quitAction(snapshot(state: .suspended, suspendOnQuit: false)) == .quit)
         #expect(quitAction(snapshot(state: .running), isBusy: true) == .quit)
         #expect(quitAction(snapshot(state: .running, suspendOnQuit: false), keepsRunning: true) == .quit)
-        // A logout must not wait on a question.
-        #expect(quitAction(snapshot(state: .running, suspendOnQuit: false), isSystemQuit: true) == .quit)
+    }
+
+    @Test("a logout or Mac restart shuts down a Windows it cannot suspend instead of cutting its power")
+    func shutsDownOnSystemQuit() {
+        // Not a question, which would hold the logout up, and not a plain quit, which ends QEMU with the session.
+        #expect(quitAction(snapshot(state: .running, suspendOnQuit: false), isSystemQuit: true) == .shutDown)
+        #expect(quitAction(snapshot(state: .running), canSuspend: false, isSystemQuit: true) == .shutDown)
+        #expect(quitAction(snapshot(state: .running, suspendOnQuit: false), keepsRunning: true, isSystemQuit: true) == .shutDown)
+        #expect(quitAction(snapshot(state: .stopped), isSystemQuit: true) == .quit)
     }
 }
 

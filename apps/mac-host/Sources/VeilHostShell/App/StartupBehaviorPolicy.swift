@@ -31,6 +31,9 @@ enum StartupBehaviorPolicy {
         case suspend
         /// Ask whether to suspend Windows or keep it running.
         case ask
+        /// Shut Windows down before quitting, without asking: macOS is logging out, restarting, or shutting
+        /// down, which ends QEMU with the session and would cut Windows' power.
+        case shutDown
     }
 
     /// What quitting Veil does with a running Windows. Quitting used to leave Windows running in the
@@ -53,7 +56,12 @@ enum StartupBehaviorPolicy {
         if snapshot.suspendOnQuit == true, canSuspend {
             return .suspend
         }
-        if keepsWindowsRunningWithoutAsking || isSystemQuit {
+        if isSystemQuit {
+            // Keeping Windows running is not possible here: the session's processes, QEMU among them, end
+            // with it. A question would hold the logout up, so Windows is shut down instead.
+            return .shutDown
+        }
+        if keepsWindowsRunningWithoutAsking {
             return .quit
         }
         return .ask
