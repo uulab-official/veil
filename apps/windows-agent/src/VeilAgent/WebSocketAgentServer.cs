@@ -747,7 +747,21 @@ public sealed class WebSocketAgentServer
         }
     }
 
-    private static async Task<string?> ReceiveTextAsync(WebSocket socket, CancellationToken cancellationToken)
+    /// <summary>
+    /// Largest request the agent reads. The largest the host sends is a dropped file of up to 50 MiB, about
+    /// 67 MiB as base64 JSON. Without a limit a connection could make the agent buffer until it ran out of
+    /// memory.
+    /// </summary>
+    internal const int MaximumRequestBytes = 96 * 1024 * 1024;
+
+    /// <summary>
+    /// One whole text request, or null when the connection closed or the request grew past
+    /// <paramref name="maximumBytes"/>; such a connection is closed with <c>MessageTooBig</c>.
+    /// </summary>
+    internal static async Task<string?> ReceiveTextAsync(
+        WebSocket socket,
+        CancellationToken cancellationToken,
+        int maximumBytes = MaximumRequestBytes)
     {
         var buffer = new byte[8192];
         using var stream = new MemoryStream();
@@ -760,10 +774,19 @@ public sealed class WebSocketAgentServer
                 return null;
             }
 
+            if (stream.Length + result.Count > maximumBytes)
+            {
+                await socket.CloseOutputAsync(
+                    WebSocketCloseStatus.MessageTooBig,
+                    "The request is larger than the agent accepts.",
+                    cancellationToken);
+                return null;
+            }
+
             stream.Write(buffer, 0, result.Count);
             if (result.EndOfMessage)
             {
-                return Encoding.UTF8.GetString(stream.ToArray());
+                return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
             }
         }
     }
