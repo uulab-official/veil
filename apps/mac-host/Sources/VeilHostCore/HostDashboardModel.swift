@@ -145,6 +145,8 @@ public final class HostDashboardModel {
     /// Optional throughput/efficiency instrumentation. Absent in normal app runs; supplied by the
     /// measurement command so a bounded diagnostic run can report what the pipeline actually did.
     @ObservationIgnored let framePipelineMetrics: FramePipelineMetrics?
+    /// Reads saved app check artifacts; see ``ProofArtifactScanner``.
+    @ObservationIgnored let proofArtifactScanner = ProofArtifactScanner()
     @ObservationIgnored var appLaunchTasks: [String: Task<WindowsAppLaunchResult?, Never>] = [:]
     let automaticQuietDelaySeconds = 8
     /// How many windows Veil will adopt for one app from the guest's discovery stream.

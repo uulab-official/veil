@@ -6,7 +6,7 @@ extension VeilHostShellApp {
     func runRecommendedProof() {
         Task { @MainActor in
             activateMainWindow()
-            let proofPlan = model.runtimeStatusReport().proofPlan
+            let proofPlan = model.proofPlanStatus()
             guard let proofKind = proofPlan.recommendedProofKind,
                   proofPlan.recommendedProofCommand != nil,
                   let appId = proofPlan.selectedAppId else {
@@ -37,7 +37,7 @@ extension VeilHostShellApp {
     func runMultiAppProof() {
         Task { @MainActor in
             activateMainWindow()
-            let proofPlan = model.runtimeStatusReport().proofPlan
+            let proofPlan = model.proofPlanStatus()
             guard proofPlan.recommendedMultiAppProofCommand != nil else {
                 displayMessage = "Daily Use app check needs Notepad, Calculator, and Paint to be launchable first."
                 return

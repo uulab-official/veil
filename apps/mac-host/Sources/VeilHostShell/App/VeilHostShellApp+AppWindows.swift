@@ -229,7 +229,7 @@ extension VeilHostShellApp {
         appDelegate.reopenHandler = {
             let destination = LauncherReopenPolicy.destination(
                 visibleMirroredWindowCount: windowsAppWindowPresenter.visibleWindowIds.count,
-                modelRequestsHideLauncher: model.runtimeStatusReport().launcherVisibility.shouldHideMainWindow
+                modelRequestsHideLauncher: model.launcherVisibilityStatus().shouldHideMainWindow
             )
 
             // Clicking the Dock icon while the desktop shows returns to it rather than leaving the mode.
@@ -267,7 +267,7 @@ extension VeilHostShellApp {
     }
 
     func syncDockTileRuntimeStatus() {
-        DockTileRuntimePresenter.update(model.runtimeStatusReport().dockIntegration)
+        DockTileRuntimePresenter.update(model.dockIntegrationStatus())
     }
 
     enum WindowsAppPresentationIntent {
@@ -479,7 +479,7 @@ extension VeilHostShellApp {
 
         return LauncherWindowVisibilityPolicy.shouldHideLauncher(
             visibleMirroredWindowCount: windowsAppWindowPresenter.visibleWindowIds.count,
-            modelRequestsHide: model.runtimeStatusReport().launcherVisibility.shouldHideMainWindow,
+            modelRequestsHide: model.launcherVisibilityStatus().shouldHideMainWindow,
             lastAppClosedByUser: launcherDismissedWithLastApp
         )
     }

@@ -6,6 +6,27 @@ extension HostDashboardModel {
     /// - Parameter hostBackingScale: This Mac's backing scale factor, supplied by the app shell because
     ///   VeilHostCore does not import AppKit. `nil` reports display scaling as unknown rather than
     ///   assuming 1, which would claim a mismatch on every Retina Mac whose scale was never read.
+    /// What the Dock tile shows, without building the rest of ``runtimeStatusReport(generatedAt:agentEndpoint:localRuntime:hostBackingScale:)``,
+    /// which also reads the diagnostics folder. The shell updates the tile on every window change.
+    public func dockIntegrationStatus(
+        pendingLaunch: WindowsAppRuntimePendingLaunchStatus? = nil
+    ) -> WindowsAppRuntimeDockIntegrationStatus {
+        let pendingLaunch = pendingLaunch ?? pendingLaunchStatus()
+        return WindowsAppRuntimeDockIntegrationStatus(
+            isEnabled: true,
+            openWindowCount: mirrorSessions.count,
+            pendingLaunchCount: pendingLaunch.isQueued ? 1 : 0,
+            restorableAppCount: restorableAppIds.count,
+            restorableWindowCount: restorableWindowCount,
+            badgeLabel: dockBadgeLabel(pendingLaunch: pendingLaunch),
+            canOpenMainWindow: true,
+            canBringWindowsAppsForward: !mirrorSessions.isEmpty,
+            canRestorePreviousApps: canRestoreMirrorSessions,
+            canReconnectPreviousApps: canReconnectRestoreMirrorSessions,
+            canLaunchSelectedApp: canRequestSelectedAppLaunch
+        )
+    }
+
     public func runtimeStatusReport(
         generatedAt: Date = Date(),
         agentEndpoint: String = HostDashboardModel.defaultAgentEndpoint,
@@ -114,19 +135,7 @@ extension HostDashboardModel {
                 )
             },
             restorableAppIds: restorableAppIds,
-            dockIntegration: WindowsAppRuntimeDockIntegrationStatus(
-                isEnabled: true,
-                openWindowCount: mirrorSessions.count,
-                pendingLaunchCount: pendingLaunch.isQueued ? 1 : 0,
-                restorableAppCount: restorableAppIds.count,
-                restorableWindowCount: restorableWindowCount,
-                badgeLabel: dockBadgeLabel(pendingLaunch: pendingLaunch),
-                canOpenMainWindow: true,
-                canBringWindowsAppsForward: !mirrorSessions.isEmpty,
-                canRestorePreviousApps: canRestoreMirrorSessions,
-                canReconnectPreviousApps: canReconnectRestoreMirrorSessions,
-                canLaunchSelectedApp: canRequestSelectedAppLaunch
-            ),
+            dockIntegration: dockIntegrationStatus(pendingLaunch: pendingLaunch),
             menuBarIntegration: menuBarIntegration,
             launcherVisibility: launcherVisibility,
             visibleSurfacePolicy: visibleSurfacePolicy,
