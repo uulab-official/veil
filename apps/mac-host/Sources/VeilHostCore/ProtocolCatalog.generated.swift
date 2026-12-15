@@ -67,6 +67,8 @@ public enum MessageType: String, Codable, Sendable, CaseIterable {
     case systemShutdownResponse = "system.shutdown.response"
     /// Every mirrored window's position and stacking order.
     case windowLayout = "window.layout"
+    /// Which standard pointer Windows shows, so the Mac pointer takes that shape over mirrored windows.
+    case cursorShape = "cursor.shape"
     /// Which windows the virtual display shows, and whether it hides the desktop.
     case windowCropSet = "window.crop.set"
     /// Moves a window.
@@ -138,7 +140,7 @@ public extension MessageType {
     /// reply skips it.
     var isUnsolicited: Bool {
         switch self {
-        case .windowUpdated, .windowClosed, .windowFrame, .windowFrameUnchanged, .windowLayout, .clipboardTextSet, .clipboardImageSet, .clipboardFilesSet, .notificationReceived:
+        case .windowUpdated, .windowClosed, .windowFrame, .windowFrameUnchanged, .windowLayout, .cursorShape, .clipboardTextSet, .clipboardImageSet, .clipboardFilesSet, .notificationReceived:
             true
         default:
             false

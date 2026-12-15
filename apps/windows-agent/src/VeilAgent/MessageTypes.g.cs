@@ -70,6 +70,8 @@ public static class MessageTypes
     public const string SystemShutdownResponse = "system.shutdown.response";
     /// <summary>Every mirrored window's position and stacking order.</summary>
     public const string WindowLayout = "window.layout";
+    /// <summary>Which standard pointer Windows shows, so the Mac pointer takes that shape over mirrored windows.</summary>
+    public const string CursorShape = "cursor.shape";
     /// <summary>Which windows the virtual display shows, and whether it hides the desktop.</summary>
     public const string WindowCropSet = "window.crop.set";
     /// <summary>Moves a window.</summary>
@@ -169,6 +171,7 @@ public static class MessageTypes
         FrameCaptureStrategySet,
         SystemShutdownResponse,
         WindowLayout,
+        CursorShape,
         WindowCropSet,
         WindowMoveRequest,
         InputMouse,

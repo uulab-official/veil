@@ -282,6 +282,14 @@
       "summary": "Every mirrored window's position and stacking order."
     },
     {
+      "type": "cursor.shape",
+      "name": "CursorShape",
+      "from": "guest",
+      "kind": "event",
+      "unsolicited": true,
+      "summary": "Which standard pointer Windows shows, so the Mac pointer takes that shape over mirrored windows."
+    },
+    {
       "type": "window.crop.set",
       "name": "WindowCropSet",
       "from": "host",
