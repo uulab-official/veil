@@ -17,6 +17,7 @@ public sealed class WebSocketAgentServer
     private readonly WindowDiscoveryStreamer windowDiscoveryStreamer;
     private readonly WindowsNotificationStreamer notificationStreamer;
     private readonly WindowLayoutStreamer? windowLayoutStreamer;
+    private readonly CursorShapeStreamer? cursorShapeStreamer;
     private readonly ConcurrentDictionary<Guid, WebSocket> clients = new();
     /// <summary>
     /// Connections that asked for the binary frame channel. Kept separate from <see cref="clients"/> so
@@ -29,6 +30,7 @@ public sealed class WebSocketAgentServer
     private CancellationTokenSource? windowDiscoveryStreamCancellation;
     private CancellationTokenSource? notificationStreamCancellation;
     private CancellationTokenSource? windowLayoutStreamCancellation;
+    private CancellationTokenSource? cursorShapeStreamCancellation;
 
     public WebSocketAgentServer(
         AgentEndpoint endpoint,
@@ -37,7 +39,8 @@ public sealed class WebSocketAgentServer
         ClipboardTextStreamer clipboardTextStreamer,
         WindowDiscoveryStreamer windowDiscoveryStreamer,
         WindowsNotificationStreamer? notificationStreamer = null,
-        WindowLayoutStreamer? windowLayoutStreamer = null
+        WindowLayoutStreamer? windowLayoutStreamer = null,
+        CursorShapeStreamer? cursorShapeStreamer = null
     )
     {
         this.endpoint = endpoint;
@@ -47,6 +50,7 @@ public sealed class WebSocketAgentServer
         this.windowDiscoveryStreamer = windowDiscoveryStreamer;
         this.notificationStreamer = notificationStreamer ?? new WindowsNotificationStreamer(new DisabledWindowsNotificationListener());
         this.windowLayoutStreamer = windowLayoutStreamer;
+        this.cursorShapeStreamer = cursorShapeStreamer;
     }
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
@@ -57,6 +61,7 @@ public sealed class WebSocketAgentServer
         StartWindowDiscoveryStream(cancellationToken);
         StartNotificationStream(cancellationToken);
         StartWindowLayoutStream(cancellationToken);
+        StartCursorShapeStream(cancellationToken);
 
         try
         {
@@ -131,6 +136,10 @@ public sealed class WebSocketAgentServer
             if (windowLayoutStreamer?.CurrentEvent() is { } currentLayout)
             {
                 await SendTextAsync(socket, currentLayout.ToJsonString(ProtocolJson.Options), cancellationToken);
+            }
+            if (cursorShapeStreamer?.CurrentEvent() is { } currentCursor)
+            {
+                await SendTextAsync(socket, currentCursor.ToJsonString(ProtocolJson.Options), cancellationToken);
             }
 
             clients[clientId] = socket;
@@ -447,6 +456,37 @@ public sealed class WebSocketAgentServer
             {
                 Console.Error.WriteLine(
                     $"WebSocketAgentServer: window layout stream stopped unexpectedly. {error.GetType().Name}: {error.Message}"
+                );
+            }
+        }, streamCancellation.Token);
+    }
+
+    private void StartCursorShapeStream(CancellationToken serverCancellationToken)
+    {
+        if (cursorShapeStreamer is null || cursorShapeStreamCancellation is not null)
+        {
+            return;
+        }
+
+        var streamCancellation = CancellationTokenSource.CreateLinkedTokenSource(serverCancellationToken);
+        cursorShapeStreamCancellation = streamCancellation;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await cursorShapeStreamer.StreamAsync(
+                    async (message, token) => await BroadcastTextAsync(message.ToJsonString(ProtocolJson.Options), token),
+                    streamCancellation.Token
+                );
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected when the agent shuts down.
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(
+                    $"WebSocketAgentServer: cursor shape stream stopped unexpectedly. {error.GetType().Name}: {error.Message}"
                 );
             }
         }, streamCancellation.Token);

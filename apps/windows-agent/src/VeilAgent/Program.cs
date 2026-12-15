@@ -29,7 +29,8 @@ using var windowChanges = WindowChangeSignal.Start();
 var windowDiscoveryStreamer = new WindowDiscoveryStreamer(session, desktop, windowChanged: windowChanges.WaitAsync);
 var notificationStreamer = new WindowsNotificationStreamer(WindowsNotificationListenerFactory.Create(packageIdentityProbe));
 var windowLayoutStreamer = new WindowLayoutStreamer(session, changes: windowChanges);
-var server = new WebSocketAgentServer(endpoint, session, streamer, clipboardStreamer, windowDiscoveryStreamer, notificationStreamer, windowLayoutStreamer);
+var cursorShapeStreamer = new CursorShapeStreamer();
+var server = new WebSocketAgentServer(endpoint, session, streamer, clipboardStreamer, windowDiscoveryStreamer, notificationStreamer, windowLayoutStreamer, cursorShapeStreamer);
 
 Console.WriteLine($"Veil Windows Agent listening on {endpoint.WebSocketUrl}");
 await server.RunAsync();
