@@ -19,6 +19,7 @@ public struct LocalVMRuntimeService: VMRuntimeService {
     let keySequenceSender: (any QEMUKeySequenceSending)?
     let qemuLaunchProcessIsRunning: @Sendable (Int32) -> Bool
     let qemuLaunchProcessTerminator: @Sendable (Int32) -> Bool
+    let qemuLaunchProcessCommandLine: @Sendable (Int32) -> String?
     let firmwareVarsTemplatePaths: [String]
     let installationDiscarder: @Sendable (URL) throws -> Void
     /// `nil` when no qemu-img is installed; new disks are then raw, as before qcow2.
@@ -44,6 +45,7 @@ public struct LocalVMRuntimeService: VMRuntimeService {
         keySequenceSender: (any QEMUKeySequenceSending)? = nil,
         qemuLaunchProcessIsRunning: @escaping @Sendable (Int32) -> Bool = LocalVMRuntimeService.processIsRunning,
         qemuLaunchProcessTerminator: @escaping @Sendable (Int32) -> Bool = LocalVMRuntimeService.terminateProcess,
+        qemuLaunchProcessCommandLine: @escaping @Sendable (Int32) -> String? = LocalVMRuntimeService.processCommandLine,
         firmwareVarsTemplatePaths: [String]? = nil,
         installationDiscarder: @escaping @Sendable (URL) throws -> Void = LocalVMRuntimeService.moveToTrash,
         diskImageTool: QEMUDiskImageTool? = QEMUDiskImageTool.located(),
@@ -67,6 +69,7 @@ public struct LocalVMRuntimeService: VMRuntimeService {
         self.keySequenceSender = keySequenceSender
         self.qemuLaunchProcessIsRunning = qemuLaunchProcessIsRunning
         self.qemuLaunchProcessTerminator = qemuLaunchProcessTerminator
+        self.qemuLaunchProcessCommandLine = qemuLaunchProcessCommandLine
         self.installationDiscarder = installationDiscarder
         self.diskImageTool = diskImageTool
         self.snapshotController = snapshotController

@@ -393,8 +393,14 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         }
 
         if process.isRunning {
-            process.terminate()
-            process.waitUntilExit()
+            // Not waitUntilExit(): a QEMU that ignores SIGTERM would hold this actor forever.
+            let outcome = await ProcessTermination.terminate(
+                pid: process.processIdentifier,
+                isRunning: { _ in process.isRunning }
+            )
+            if outcome != .exited {
+                VeilLog.runtime.error("QEMU did not exit on SIGTERM; outcome: \(String(describing: outcome), privacy: .public)")
+            }
         }
 
         self.process = nil

@@ -417,24 +417,29 @@ public extension QEMUQMPControlling {
 ///
 /// The pre-existing key and pointer senders write to QMP and discard whatever QEMU answers, which
 /// is fine for fire-and-forget input but cannot support pause, resume, or snapshot work where the
-/// reply *is* the result. This client keeps the same `nc`-based transport as the rest of the QEMU
-/// boundary -- no new dependency, no raw socket code -- but captures stdout and correlates each
-/// reply by the `id` it sent.
+/// reply *is* the result. This client correlates each reply by the `id` it sent, over a connection
+/// that closes as soon as the last reply arrives (``QMPSocketExchange``).
 ///
 /// Each call opens a fresh connection, so it re-sends `qmp_capabilities` every time. That is
 /// required: QMP capability negotiation is per-connection, while VM run state is not.
 public struct QEMUQMPClient: QEMUQMPControlling {
     public static let handshakeId = "veil-qmp-capabilities"
 
+    /// Sends the lines to the socket and returns what QEMU answered, or nil when it could not connect.
+    /// Arguments: socket path, lines, the ids to wait for, idle timeout in seconds.
+    public typealias Exchange = @Sendable (String, [String], Set<String>, TimeInterval) -> String?
+
     private let fileExists: @Sendable (String) -> Bool
-    private let processRunner: @Sendable (String, [String]) -> QEMUProcessOutcome
+    private let exchange: Exchange
 
     public init(
         fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
-        processRunner: @escaping @Sendable (String, [String]) -> QEMUProcessOutcome = QEMUQMPClient.runProcess
+        exchange: @escaping Exchange = { path, lines, ids, timeout in
+            QMPSocketExchange.exchange(socketPath: path, lines: lines, expectedIds: ids, idleTimeout: timeout)
+        }
     ) {
         self.fileExists = fileExists
-        self.processRunner = processRunner
+        self.exchange = exchange
     }
 
     public func execute(
@@ -459,11 +464,13 @@ public struct QEMUQMPClient: QEMUQMPControlling {
             lines.append(try command.jsonLine(id: id))
         }
 
-        let outcome = processRunner(
-            "/bin/sh",
-            ["-c", Self.transportScript(idleTimeoutSeconds: idleTimeoutSeconds), trimmedSocketPath] + lines
-        )
-        let replies = Self.parseReplies(from: outcome.standardOutput)
+        // The exchange is blocking socket I/O; keep it off the caller's executor.
+        let exchange = self.exchange
+        let expectedIds = Set(commandIds + [Self.handshakeId])
+        let output = await Task.detached {
+            exchange(trimmedSocketPath, lines, expectedIds, TimeInterval(max(1, idleTimeoutSeconds)))
+        }.value ?? ""
+        let replies = Self.parseReplies(from: output)
         guard !replies.isEmpty else {
             throw QEMUQMPClientError.transportUnavailable(trimmedSocketPath)
         }
@@ -474,12 +481,6 @@ public struct QEMUQMPClient: QEMUQMPControlling {
             }
             return reply
         }
-    }
-
-    static func transportScript(idleTimeoutSeconds: Int) -> String {
-        // `nc` never sees a close from QEMU, so the idle timeout is what ends the session after the
-        // replies land. Clamped to at least 1 because `-w 0` means "wait forever" on macOS.
-        "printf '%s\\n' \"$@\" | /usr/bin/nc -w \(max(1, idleTimeoutSeconds)) -U \"$0\""
     }
 
     /// Parses newline-delimited QMP JSON, skipping the greeting and asynchronous events.

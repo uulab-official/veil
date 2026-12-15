@@ -2510,7 +2510,8 @@ struct VMProfileStoreTests {
                 terminationCapture.pids.append(pid)
                 terminationCapture.isRunning = false
                 return true
-            }
+            },
+            qemuLaunchProcessCommandLine: { _ in "qemu-system-aarch64 -drive file=\(diskURL.path),if=none" }
         )
 
         let snapshot = try await service.stop()

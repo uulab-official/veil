@@ -78,10 +78,8 @@ struct QEMUQMPClientTests {
     func correlatesRepliesToCommandOrder() async throws {
         let client = QEMUQMPClient(
             fileExists: { _ in true },
-            processRunner: { _, _ in
-                QEMUProcessOutcome(
-                    terminationStatus: 0,
-                    standardOutput: """
+            exchange: { _, _, _, _ in
+                ("""
                     {"QMP": {"version": {}}}
                     {"return": {}, "id": "veil-qmp-capabilities"}
                     {"return": {"status": "running", "running": true}, "id": "veil-qmp-1"}
@@ -111,7 +109,7 @@ struct QEMUQMPClientTests {
     func failsWhenQEMUAnswersNothing() async {
         let client = QEMUQMPClient(
             fileExists: { _ in true },
-            processRunner: { _, _ in QEMUProcessOutcome(terminationStatus: 1, standardOutput: "") }
+            exchange: { _, _, _, _ in nil }
         )
 
         await #expect(throws: QEMUQMPClientError.transportUnavailable("/tmp/veil.qmp.sock")) {
@@ -123,10 +121,8 @@ struct QEMUQMPClientTests {
     func reportsMissingReplyForUnansweredCommand() async {
         let client = QEMUQMPClient(
             fileExists: { _ in true },
-            processRunner: { _, _ in
-                QEMUProcessOutcome(
-                    terminationStatus: 0,
-                    standardOutput: #"{"return": {}, "id": "veil-qmp-capabilities"}"#
+            exchange: { _, _, _, _ in
+                (#"{"return": {}, "id": "veil-qmp-capabilities"}"#
                 )
             }
         )
@@ -140,10 +136,8 @@ struct QEMUQMPClientTests {
     func surfacesRejectedCommand() async {
         let client = QEMUQMPClient(
             fileExists: { _ in true },
-            processRunner: { _, _ in
-                QEMUProcessOutcome(
-                    terminationStatus: 0,
-                    standardOutput: #"{"error": {"class": "GenericError", "desc": "not supported"}, "id": "veil-qmp-0"}"#
+            exchange: { _, _, _, _ in
+                (#"{"error": {"class": "GenericError", "desc": "not supported"}, "id": "veil-qmp-0"}"#
                 )
             }
         )
@@ -153,11 +147,21 @@ struct QEMUQMPClientTests {
         }
     }
 
-    @Test("never waits forever on an idle QMP socket")
-    func neverWaitsForeverOnIdleSocket() {
-        // `nc -w 0` means "no timeout" on macOS, which would hang the caller.
-        #expect(QEMUQMPClient.transportScript(idleTimeoutSeconds: 0).contains("-w 1"))
-        #expect(QEMUQMPClient.transportScript(idleTimeoutSeconds: 3).contains("-w 3"))
+    @Test("tells the exchange to wait for every command id and the handshake")
+    func waitsForEveryCommandId() async throws {
+        final class Capture: @unchecked Sendable { var ids: Set<String> = [] }
+        let capture = Capture()
+        let client = QEMUQMPClient(
+            fileExists: { _ in true },
+            exchange: { _, _, ids, _ in
+                capture.ids = ids
+                return #"{"return": {}, "id": "veil-qmp-0"}"# + "\n" + #"{"return": {}, "id": "veil-qmp-1"}"#
+            }
+        )
+
+        _ = try await client.execute([.stop, .queryStatus], socketPath: "/tmp/veil.qmp.sock")
+
+        #expect(capture.ids == ["veil-qmp-capabilities", "veil-qmp-0", "veil-qmp-1"])
     }
 }
 

@@ -194,6 +194,7 @@ extension LocalVMRuntimeService {
                 latestLaunchRecord,
                 profile: profile,
                 processIsRunning: qemuLaunchProcessIsRunning,
+                processCommandLine: qemuLaunchProcessCommandLine,
                 processTerminator: qemuLaunchProcessTerminator
             )
 

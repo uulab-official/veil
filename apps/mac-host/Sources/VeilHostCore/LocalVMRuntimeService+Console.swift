@@ -78,32 +78,50 @@ extension LocalVMRuntimeService {
         command.contains("qemu-system-aarch64") || command.contains("qemu-aarch64-softmmu")
     }
 
+    /// SIGTERM, then SIGKILL if QEMU is still there after ``ProcessTermination/defaultGrace``. True once it is gone.
     public static func terminateProcess(pid: Int32) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/kill")
-        process.arguments = ["-TERM", String(pid)]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        ProcessTermination.terminateAndWait(pid: pid) != .stillRunning
+    }
 
+    /// The process's full command line as `ps` prints it, or nil when there is no such process.
+    public static func processCommandLine(pid: Int32) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-ww", "-p", String(pid), "-o", "command="]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
+            let command = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             process.waitUntilExit()
-            return process.terminationStatus == 0
+            guard process.terminationStatus == 0 else { return nil }
+            let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
         } catch {
-            return false
+            return nil
         }
     }
 
+    /// Ends the QEMU the launch record names, if that process is still the one running this disk.
+    ///
+    /// The record can outlive its QEMU, and macOS reuses process ids, so the id alone could name another
+    /// QEMU, such as one a second profile started. The live command line must name this disk too.
     static func stopQEMULaunchIfRunning(
         _ launchRecord: QEMULaunchRecord?,
         profile: VMProfile,
         processIsRunning: @Sendable (Int32) -> Bool,
+        processCommandLine: @Sendable (Int32) -> String?,
         processTerminator: @Sendable (Int32) -> Bool
     ) {
         guard let pid = launchRecord?.pid,
               let virtualDiskPath = profile.virtualDiskPath,
               launchRecord?.arguments.contains(where: { $0.contains(virtualDiskPath) }) == true,
               processIsRunning(pid) else {
+            return
+        }
+        guard processCommandLine(pid)?.contains(virtualDiskPath) == true else {
+            VeilLog.runtime.notice("Not stopping the recorded QEMU process: it no longer runs this disk.")
             return
         }
 
