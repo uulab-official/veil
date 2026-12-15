@@ -738,5 +738,21 @@ Not verified on Windows:
 
 Still open:
 
-- The key sequence and console pointer senders, and `veil-vmctl`'s guest input, still use `nc`.
+- ~~The key sequence and console pointer senders, and `veil-vmctl`'s guest input, still use `nc`.~~
+  Fixed the same day; see below.
 - `HostDashboardModel` size, and Core Animation uploading each presented image in full.
+
+## Last `nc` users moved to the monitor sockets on 2026-12-15
+
+- The key sequence sender, the console pointer sender, the installer boot key, the console screenshot,
+  and `veil-vmctl`'s guest input and stop no longer pipe through `nc`. They use
+  `QMPSocketExchange.sendQMP` and `sendHMP`, which close as soon as QEMU has answered.
+- QMP input commands carry no ids, so `sendQMP` waits for one reply per line. `sendHMP` waits for the
+  `(qemu) ` prompt QEMU prints after the last command finishes, so `screendump` returns once the file is
+  written instead of after a fixed 2 s wait.
+- The recorded sender status now means something: 0 when every line was answered with success, 1 when a
+  reply was missing or was a QMP error (for example `VM not running`), and none when the socket did not
+  connect. `nc` returned 0 whatever QEMU said.
+- Checked against headless Homebrew QEMU 11.1.3: an HMP command returned in under 1 ms, a `screendump`
+  wrote its file in 3 ms, and `input-send-event` on a paused VM reported its error.
+- No `nc` call is left in the host.
