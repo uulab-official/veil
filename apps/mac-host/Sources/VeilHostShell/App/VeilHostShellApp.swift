@@ -61,6 +61,7 @@ struct VeilHostShellApp: App {
     @State var macHostStateObserver = MacHostStateObserver()
     @AppStorage(GuestStateSyncSettings.matchMacAppearanceKey) var matchMacAppearanceInWindows = true
     @AppStorage(GuestStateSyncSettings.reduceVisualEffectsKey) var reduceWindowsVisualEffects = true
+    @AppStorage(DeveloperToolsPreference.showKey) var showDeveloperTools = DeveloperToolsPreference.showByDefault
 
     init() {
         // A write to a socket or pipe whose other end is gone (QEMU, swtpm or a helper that exited) must
@@ -351,16 +352,18 @@ struct VeilHostShellApp: App {
                 }
                 .disabled(!canMarkWindowsInstalled)
 
-                Button("Check Windows App") {
-                    runRecommendedProof()
-                }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
-                .disabled(model.runtimeStatusReport().proofPlan.recommendedProofCommand == nil)
+                if showDeveloperTools {
+                    Button("Check Windows App") {
+                        runRecommendedProof()
+                    }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                    .disabled(model.proofPlanStatus().recommendedProofCommand == nil)
 
-                Button("Prepare Review Evidence") {
-                    prepareReviewEvidenceFolder()
+                    Button("Prepare Review Evidence") {
+                        prepareReviewEvidenceFolder()
+                    }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
                 }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
             }
 
             CommandMenu("Apps") {

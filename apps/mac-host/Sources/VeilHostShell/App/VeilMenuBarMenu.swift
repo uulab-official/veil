@@ -5,6 +5,7 @@ import VeilHostCore
 struct VeilMenuBarMenu: View {
     @AppStorage(GuestStateSyncSettings.matchMacAppearanceKey) private var matchMacAppearanceInWindows = true
     @AppStorage(GuestStateSyncSettings.reduceVisualEffectsKey) private var reduceWindowsVisualEffects = true
+    @AppStorage(DeveloperToolsPreference.showKey) private var showDeveloperTools = DeveloperToolsPreference.showByDefault
     var model: HostDashboardModel
     var vmModel: VMRuntimeModel
     var activateMainWindowAction: () -> Void
@@ -160,21 +161,23 @@ struct VeilMenuBarMenu: View {
             .disabled(!queuedLaunchMenuState.isEnabled)
         }
 
-        Button("Check Windows App", systemImage: "checkmark.seal") {
-            openMainWindow()
-            runRecommendedProofAction()
-        }
-        .disabled(report.proofPlan.recommendedProofCommand == nil)
+        if showDeveloperTools {
+            Button("Check Windows App", systemImage: "checkmark.seal") {
+                openMainWindow()
+                runRecommendedProofAction()
+            }
+            .disabled(report.proofPlan.recommendedProofCommand == nil)
 
-        Button("Check Daily Use Apps", systemImage: "checkmark.seal.fill") {
-            openMainWindow()
-            runMultiAppProofAction()
-        }
-        .disabled(report.proofPlan.recommendedMultiAppProofCommand == nil)
+            Button("Check Daily Use Apps", systemImage: "checkmark.seal.fill") {
+                openMainWindow()
+                runMultiAppProofAction()
+            }
+            .disabled(report.proofPlan.recommendedMultiAppProofCommand == nil)
 
-        Button("Prepare Review Evidence", systemImage: "folder.badge.plus") {
-            openMainWindow()
-            prepareReviewEvidenceAction()
+            Button("Prepare Review Evidence", systemImage: "folder.badge.plus") {
+                openMainWindow()
+                prepareReviewEvidenceAction()
+            }
         }
 
         Divider()
