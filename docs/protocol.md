@@ -821,6 +821,28 @@ Rules:
 
 Fixture: `harness/protocol-fixtures/window.layout.json`.
 
+## Cursor Shape
+
+The agent tells the host which standard pointer Windows shows, so the Mac pointer takes that shape over
+mirrored windows and the desktop view. The Windows pointer itself stays hidden while a host is connected.
+
+```json
+{
+  "type": "cursor.shape",
+  "shape": "ibeam"
+}
+```
+
+- Sent when the shape changes, and once to each host as it connects, from the last shape sent.
+- `shape` is one of `arrow`, `ibeam`, `wait`, `appStarting`, `crosshair`, `hand`, `resizeNS`, `resizeEW`,
+  `resizeNWSE`, `resizeNESW`, `resizeAll`, `notAllowed`, `help`, `upArrow`, or `other`. `other` is an
+  app's own cursor, which the host shows as an arrow. A host treats a name it does not know as `other`.
+- The agent compares the handle `GetCursorInfo` reports with the shared system cursors `LoadCursor`
+  returns. It does not report whether the pointer is showing.
+- An older agent sends nothing, and the host keeps the arrow. No capability is needed.
+- The host sends pointer moves with no button held (`input.mouse` `move`) while the pointer is over a
+  mirrored window, so Windows picks the shape for the place under it. `move` never raises a window.
+
 ## Window Crop Set
 
 Request (host → agent), sent when the agent advertises `capabilities.windowLayout`:

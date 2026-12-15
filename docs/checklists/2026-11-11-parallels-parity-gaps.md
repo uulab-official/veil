@@ -714,3 +714,29 @@ Still open:
   frame handling stay on the main actor because AppKit events and presentation arrive there; tile decoding
   left it in the rendering fixes above.
 - The first-run steps still point to review evidence when a check has to run outside Veil.
+
+## Runtime control and pointer fixes on 2026-12-15
+
+- Stopping QEMU sent SIGTERM and waited without a limit, holding the runtime actor; a QEMU stuck in the
+  hypervisor or a disk write left Veil unable to stop or start Windows. `ProcessTermination` now waits
+  15 seconds, then sends SIGKILL. The same applies to a QEMU found through the launch record, which is
+  stopped only if its live command line still names this disk, since macOS reuses process ids.
+- QMP commands went through `nc`, which returned only after its idle timeout because QEMU never closes the
+  connection: every pause, resume, balloon, or USB command took at least two seconds, and QEMU's single
+  QMP client slot stayed taken that long. `QMPSocketExchange` connects directly and leaves as soon as the
+  last reply arrives. Against Homebrew QEMU 10: 17 ms for the first call, 2 ms after, instead of 2 s.
+  A connection is still made per call: one Veil held open would lock `veil-vmctl` out.
+- The Mac pointer now takes Windows' shape over mirrored windows and the desktop view (`cursor.shape`):
+  I-beam over text, resize arrows at window edges, a hand over links. Mirrored windows also send pointer
+  moves with no button held, which they never did, so Windows shows hover states.
+
+Not verified on Windows:
+
+- Whether `GetCursorInfo` keeps reporting the shape while the agent hides the pointer with the
+  Magnification API. If it does not, the Mac pointer stays an arrow, as before.
+- Hover moves add one agent request per coalesced move while the pointer is over a mirrored window.
+
+Still open:
+
+- The key sequence and console pointer senders, and `veil-vmctl`'s guest input, still use `nc`.
+- `HostDashboardModel` size, and Core Animation uploading each presented image in full.
