@@ -325,11 +325,21 @@ final class ConsolePreviewInputCaptureNSView: NSView {
             rect: .zero,
             // Moves are sent even when Veil is not the key window, so the guest pointer is already where
             // the first click of a window that is coming forward lands.
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
             owner: self
         )
         addTrackingArea(area)
         trackingArea = area
+        GuestPointerCursor.track(self)
+    }
+
+    /// The pointer takes the shape Windows would draw here; see ``GuestPointerCursor``.
+    override func cursorUpdate(with event: NSEvent) {
+        GuestPointerCursor.current.set()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: GuestPointerCursor.current)
     }
 
     override func mouseDown(with event: NSEvent) {

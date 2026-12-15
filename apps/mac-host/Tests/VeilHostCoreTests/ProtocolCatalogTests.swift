@@ -52,3 +52,21 @@ private struct HealthTransport: HostTransport {
         return [try JSONSerialization.data(withJSONObject: health)]
     }
 }
+
+@Suite struct CursorShapeEventTests {
+    @Test func decodesTheFixtureAndCallsUnknownNamesOther() throws {
+        let data = try ProtocolFixtures.data("cursor.shape")
+        let event = try JSONDecoder().decode(CursorShapeEvent.self, from: data)
+        #expect(event.cursorShape == .ibeam)
+        #expect(GuestCursorShape(wireName: "sparkles") == .other)
+    }
+
+    @Test func everyShapeTheAgentSendsIsKnown() {
+        // The agent's list in CursorShapeStreamer.Shapes; kept equal by hand, checked here.
+        let agentShapes = [
+            "arrow", "ibeam", "wait", "appStarting", "crosshair", "hand", "resizeNS", "resizeEW",
+            "resizeNWSE", "resizeNESW", "resizeAll", "notAllowed", "help", "upArrow", "other"
+        ]
+        #expect(Set(agentShapes) == Set(GuestCursorShape.allCases.map(\.rawValue)))
+    }
+}

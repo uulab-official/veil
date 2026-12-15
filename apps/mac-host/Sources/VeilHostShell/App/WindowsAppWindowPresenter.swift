@@ -1315,6 +1315,39 @@ private final class InputCaptureNSView: NSView {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)
         observeWindowResigningKey()
+        GuestPointerCursor.track(self)
+    }
+
+    private var hoverTrackingArea: NSTrackingArea?
+
+    /// Pointer moves with no button held reach Windows too, so it shows hover states and picks the pointer
+    /// shape for the place under it. They were never sent: Windows saw the pointer only while a button was
+    /// down, and the Mac pointer stayed an arrow over text and window edges.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        send("move", event)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        GuestPointerCursor.current.set()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: GuestPointerCursor.current)
     }
 
     /// A key or button held when the window stops being key never gets its release here: Cmd+Tab, a click on

@@ -96,6 +96,9 @@ extension HostDashboardModel {
             return GuestWindowLayoutStore.shared.apply(event)
                 ? .handledWindowLayout(sequence: event.sequence)
                 : .ignored
+        case .cursorShape:
+            let event = try decoder.decode(CursorShapeEvent.self, from: message)
+            return .handledCursorShape(event.cursorShape)
         case .notificationReceived:
             let notification = try decoder.decode(WindowsNotificationReceivedEvent.self, from: message)
             return receiveWindowsNotification(notification)

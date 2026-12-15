@@ -114,6 +114,8 @@ extension VeilHostShellApp {
             var retryDelaySeconds = baseRetryDelaySeconds
 
             while !Task.isCancelled {
+                // A new connection may be an older agent that sends no shape; start from the arrow.
+                GuestPointerCursor.apply(.arrow)
                 await model.consumeProtocolMessages(from: agentTransport) { result in
                     switch result {
                     case .handledWindowCreated(let windowId):
@@ -162,6 +164,8 @@ extension VeilHostShellApp {
                         // Mirrored windows follow the layout store directly; only the shared
                         // framebuffer connection may need to start.
                         syncGuestFramebufferSource()
+                    case .handledCursorShape(let shape):
+                        GuestPointerCursor.apply(shape)
                     case .ignored:
                         return
                     }

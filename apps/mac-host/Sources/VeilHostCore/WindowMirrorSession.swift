@@ -291,5 +291,6 @@ public enum HostProtocolMessageResult: Equatable, Sendable {
     case handledClipboardFiles(sequence: Int)
     case handledWindowsNotification(notificationId: String)
     case handledWindowLayout(sequence: Int)
+    case handledCursorShape(GuestCursorShape)
     case ignored
 }
