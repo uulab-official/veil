@@ -683,3 +683,34 @@ Still open:
   into would remove that upload, and needs checking on screen.
 - Cursor shape and hover state are not mirrored.
 - Not yet measured in the running app; the numbers above are from the compositor alone.
+
+## Structure fixes on 2026-12-15
+
+- The runtime status report read the diagnostics folder every time it was built: six folders listed and
+  every app check JSON decoded, on the main thread. The shell built it on every Windows window event, only
+  to read whether the launcher should hide and what the Dock tile shows. Those now come from
+  `launcherVisibilityStatus()` and `dockIntegrationStatus()`, and the app menu's check item reads
+  `proofPlanStatus()`.
+- Reading app check artifacts moved out of `HostDashboardModel` into `ProofArtifactScanner`, which reads only
+  files. It reuses a scan until one of the folders changes, or for at most 10 seconds, since the printer
+  check rewrites one fixed file name.
+- Check Windows App, Check Daily Use Apps, and Prepare Review Evidence no longer appear in the Veil and menu
+  bar menus. They are tools for testing Veil. To show them:
+  `defaults write <Veil's bundle identifier> showDeveloperTools -bool YES`. The setup panel keeps its app
+  check button, which the first-run steps ask for, and `veil-vmctl` keeps every check.
+
+Checked against the earlier review, and not changed:
+
+- Input to windows that run as administrator already works. The agent marks those windows
+  (`ProcessElevation`), and the host sends their input through the virtual keyboard and mouse, which
+  Windows accepts from any process.
+- GPU acceleration already has its runtime (`RuntimeGPU`) and driver install path. What is left is trying
+  it on the user's Windows: shut down, turn on Configuration > Hardware > Graphics, install the GPU driver,
+  and restart once (see the 2026-11-15 sections above).
+
+Still open:
+
+- `HostDashboardModel` is still one `@MainActor` object across about 4.8k lines of extensions. Input and
+  frame handling stay on the main actor because AppKit events and presentation arrive there; tile decoding
+  left it in the rendering fixes above.
+- The first-run steps still point to review evidence when a check has to run outside Veil.
