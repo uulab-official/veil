@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
 
-/// One request/reply exchange on QEMU's QMP unix socket, closed as soon as every reply has arrived.
+/// One request/reply exchange on a QEMU QMP or human-monitor unix socket, closed as soon as every reply
+/// has arrived.
 ///
 /// The client used to pipe its lines through `nc`. QEMU never closes a QMP connection, so `nc` returned
 /// only after its idle timeout: every pause, resume, balloon, or USB command took at least a second more
@@ -17,6 +18,47 @@ public enum QMPSocketExchange {
         lines: [String],
         expectedIds: Set<String>,
         idleTimeout: TimeInterval
+    ) -> String? {
+        exchange(socketPath: socketPath, lines: lines, idleTimeout: idleTimeout) { received in
+            expectedIds.isSubset(of: repliedIds(in: received))
+        }
+    }
+
+    /// Sends QMP command lines (the first normally `qmp_capabilities`) that carry no ids, and waits for one
+    /// reply per line. Returns nil when the socket did not connect, 0 when every line got a `return`, and 1
+    /// when a reply was missing or was an `error`.
+    public static func sendQMP(socketPath: String, lines: [String], idleTimeout: TimeInterval = 2) -> Int32? {
+        guard let output = exchange(socketPath: socketPath, lines: lines, idleTimeout: idleTimeout, isComplete: { received in
+            replyCount(in: received).total >= lines.count
+        }) else {
+            return nil
+        }
+        let replies = replyCount(in: Data(output.utf8))
+        return replies.returns >= lines.count && replies.errors == 0 ? 0 : 1
+    }
+
+    /// Sends human-monitor (HMP) lines, and waits for the prompt QEMU prints after the last one finishes.
+    /// That prompt is what tells a `screendump` caller the file is written. Returns nil when the socket did
+    /// not connect, 0 when every line finished, and 1 when the monitor went quiet or closed first (as it does
+    /// after `quit`).
+    public static func sendHMP(socketPath: String, lines: [String], idleTimeout: TimeInterval = 2) -> Int32? {
+        // QEMU prints one prompt when the client connects and one after each command.
+        let expectedPrompts = lines.count + 1
+        guard let output = exchange(socketPath: socketPath, lines: lines, idleTimeout: idleTimeout, isComplete: { received in
+            promptCount(in: received) >= expectedPrompts
+        }) else {
+            return nil
+        }
+        return promptCount(in: Data(output.utf8)) >= expectedPrompts ? 0 : 1
+    }
+
+    /// Sends `lines`, then reads until `isComplete` accepts what has arrived, the socket goes quiet for
+    /// `idleTimeout` seconds, or QEMU closes it. Returns everything read, or nil when it could not connect.
+    public static func exchange(
+        socketPath: String,
+        lines: [String],
+        idleTimeout: TimeInterval,
+        isComplete: (Data) -> Bool
     ) -> String? {
         let socket = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard socket >= 0 else { return nil }
@@ -56,10 +98,9 @@ public enum QMPSocketExchange {
         guard wrote else { return nil }
 
         var received = Data()
-        var answered = Set<String>()
         var chunk = [UInt8](repeating: 0, count: 16 * 1024)
         let idleMilliseconds = Int32(max(0.05, idleTimeout) * 1000)
-        while !expectedIds.isSubset(of: answered) {
+        while !isComplete(received) {
             var descriptor = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
             let ready = poll(&descriptor, 1, idleMilliseconds)
             if ready < 0 {
@@ -74,9 +115,42 @@ public enum QMPSocketExchange {
             }
             guard count > 0 else { break }
             received.append(contentsOf: chunk[0..<count])
-            answered = repliedIds(in: received)
         }
         return String(decoding: received, as: UTF8.self)
+    }
+
+    /// How many complete reply lines in `data` are a `return` and how many an `error`. The greeting and
+    /// asynchronous events are neither.
+    static func replyCount(in data: Data) -> (returns: Int, errors: Int, total: Int) {
+        var returns = 0
+        var errors = 0
+        var remaining = data[...]
+        // Only lines ended by a newline are complete; a reply still arriving is not counted yet.
+        while let newline = remaining.firstIndex(of: UInt8(ascii: "\n")) {
+            let line = remaining[remaining.startIndex..<newline]
+            remaining = remaining[remaining.index(after: newline)...]
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else {
+                continue
+            }
+            if object["return"] != nil {
+                returns += 1
+            } else if object["error"] != nil {
+                errors += 1
+            }
+        }
+        return (returns, errors, returns + errors)
+    }
+
+    /// How many `(qemu) ` prompts the human monitor has printed in `data`.
+    static func promptCount(in data: Data) -> Int {
+        let prompt = Data("(qemu) ".utf8)
+        var count = 0
+        var searchRange = data.startIndex..<data.endIndex
+        while let found = data.range(of: prompt, in: searchRange) {
+            count += 1
+            searchRange = found.upperBound..<data.endIndex
+        }
+        return count
     }
 
     /// The ids of the complete reply lines in `data`.

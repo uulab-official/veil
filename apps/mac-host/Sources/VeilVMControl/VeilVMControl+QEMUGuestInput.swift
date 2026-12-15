@@ -702,38 +702,15 @@ extension VeilVMControl {
         monitorSocketPath: String,
         key: String
     ) -> QEMUKeySendResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [
-            "-c",
-            "printf '%s\\n' \"$1\" | /usr/bin/nc -w 1 -U \"$0\"",
-            monitorSocketPath,
-            line
-        ]
-        process.standardOutput = nil
-        process.standardError = nil
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return QEMUKeySendResult(
-                key: key,
-                transport: "hmp",
-                socketPath: monitorSocketPath,
-                monitorCommand: line,
-                terminationStatus: process.terminationStatus,
-                didLaunchSender: true
-            )
-        } catch {
-            return QEMUKeySendResult(
-                key: key,
-                transport: "hmp",
-                socketPath: monitorSocketPath,
-                monitorCommand: line,
-                terminationStatus: nil,
-                didLaunchSender: false
-            )
-        }
+        let status = QMPSocketExchange.sendHMP(socketPath: monitorSocketPath, lines: [line])
+        return QEMUKeySendResult(
+            key: key,
+            transport: "hmp",
+            socketPath: monitorSocketPath,
+            monitorCommand: line,
+            terminationStatus: status,
+            didLaunchSender: status != nil
+        )
     }
 
     private static func sendQMPCommand(
@@ -741,39 +718,18 @@ extension VeilVMControl {
         qmpSocketPath: String,
         key: String
     ) -> QEMUKeySendResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [
-            "-c",
-            "printf '%s\\n%s\\n' \"$1\" \"$2\" | /usr/bin/nc -w 1 -U \"$0\"",
-            qmpSocketPath,
-            QEMUQMPKeyboardCommandBuilder.capabilitiesCommand(),
-            command
-        ]
-        process.standardOutput = nil
-        process.standardError = nil
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return QEMUKeySendResult(
-                key: key,
-                transport: "qmp",
-                socketPath: qmpSocketPath,
-                monitorCommand: command,
-                terminationStatus: process.terminationStatus,
-                didLaunchSender: true
-            )
-        } catch {
-            return QEMUKeySendResult(
-                key: key,
-                transport: "qmp",
-                socketPath: qmpSocketPath,
-                monitorCommand: command,
-                terminationStatus: nil,
-                didLaunchSender: false
-            )
-        }
+        let status = QMPSocketExchange.sendQMP(
+            socketPath: qmpSocketPath,
+            lines: [QEMUQMPKeyboardCommandBuilder.capabilitiesCommand(), command]
+        )
+        return QEMUKeySendResult(
+            key: key,
+            transport: "qmp",
+            socketPath: qmpSocketPath,
+            monitorCommand: command,
+            terminationStatus: status,
+            didLaunchSender: status != nil
+        )
     }
 
     static func driveInitialQEMULaunch(

@@ -1804,8 +1804,9 @@ struct QEMUWindowsBootPlanTests {
         let sender = QEMUKeySequenceSender(
             launchRecordStore: StaticQEMULaunchRecordStore(record: launchRecord),
             fileExists: { $0 == "/tmp/veil-qmp.sock" },
-            processRunner: { executablePath, arguments in
-                capture.calls.append([executablePath] + arguments)
+            lineSender: { channel, socketPath, lines in
+                #expect(channel == .qmp)
+                capture.calls.append([socketPath] + lines)
                 return 0
             },
             now: { Date(timeIntervalSince1970: 2) }
@@ -1911,8 +1912,9 @@ struct QEMUWindowsBootPlanTests {
         let sender = QEMUPointerEventSender(
             launchRecordStore: StaticQEMULaunchRecordStore(record: launchRecord),
             fileExists: { $0 == "/tmp/veil-qmp.sock" },
-            processRunner: { executablePath, arguments in
-                capture.calls.append([executablePath] + arguments)
+            lineSender: { channel, socketPath, lines in
+                #expect(channel == .qmp)
+                capture.calls.append([socketPath] + lines)
                 return 0
             },
             now: { Date(timeIntervalSince1970: 2) }
@@ -1952,7 +1954,7 @@ struct QEMUWindowsBootPlanTests {
         let missingQMPSender = QEMUPointerEventSender(
             launchRecordStore: StaticQEMULaunchRecordStore(record: launchRecord),
             fileExists: { _ in false },
-            processRunner: { _, _ in 0 }
+            lineSender: { _, _, _ in 0 }
         )
 
         await #expect(throws: QEMUPointerEventSenderError.qmpUnavailable) {
@@ -1970,7 +1972,7 @@ struct QEMUWindowsBootPlanTests {
                 startedAt: Date(timeIntervalSince1970: 1)
             )),
             fileExists: { $0 == "/tmp/veil-qmp.sock" },
-            processRunner: { _, _ in 0 }
+            lineSender: { _, _, _ in 0 }
         )
 
         await #expect(throws: QEMUPointerEventSenderError.normalizedCoordinateOutOfRange(axis: "x", value: -0.1)) {

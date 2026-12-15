@@ -138,12 +138,10 @@ extension VeilVMControl {
             json ? try printJSON(["path": imageURL.path]) : print(imageURL.path)
         case .stop(let json, let id, let force):
             let socket = try monitorSocket(for: id, store: store)
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", "printf '%s\\n' \"$1\" | /usr/bin/nc -w 2 -U \"$0\"", socket.path, force ? "quit" : "system_powerdown"]
-            process.standardOutput = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
+            // QEMU closes the monitor on quit, so only an unreachable socket is a failure here.
+            guard QMPSocketExchange.sendHMP(socketPath: socket.path, lines: [force ? "quit" : "system_powerdown"]) != nil else {
+                throw VMControlError.qemuMonitorUnavailable(socket.path)
+            }
             json ? try printJSON(["sent": force ? "quit" : "system_powerdown"]) : print(force ? "Sent quit." : "Sent system_powerdown.")
         }
     }

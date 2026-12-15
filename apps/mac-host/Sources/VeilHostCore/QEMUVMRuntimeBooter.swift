@@ -824,22 +824,7 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             return false
         }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [
-            "-c",
-            "printf 'sendkey spc\\n' | /usr/bin/nc -w 2 -U \"$0\"",
-            monitorSocketURL.path
-        ]
-        process.standardOutput = nil
-        process.standardError = nil
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            return false
-        }
+        return QMPSocketExchange.sendHMP(socketPath: monitorSocketURL.path, lines: ["sendkey spc"]) == 0
     }
 
     public static func captureConsoleScreenshot(monitorSocketURL: URL, imageURL: URL) {
@@ -848,18 +833,12 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         }
 
         let rawImageURL = rawConsoleScreenshotURL(for: imageURL)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [
-            "-c",
-            "printf 'screendump \"%s\"\\n' \"$1\" | /usr/bin/nc -w 2 -U \"$0\"",
-            monitorSocketURL.path,
-            rawImageURL.path
-        ]
-        process.standardOutput = nil
-        process.standardError = nil
-        try? process.run()
-        process.waitUntilExit()
+        // The monitor prints its next prompt only after screendump has written the file.
+        _ = QMPSocketExchange.sendHMP(
+            socketPath: monitorSocketURL.path,
+            lines: [#"screendump "\#(rawImageURL.path)""#],
+            idleTimeout: 5
+        )
 
         guard imageURL.pathExtension.lowercased() == "png",
               FileManager.default.fileExists(atPath: rawImageURL.path) else {
