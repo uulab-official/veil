@@ -228,7 +228,19 @@ public sealed class WebSocketAgentServer
     internal static bool IsFrameChannelPath(string path) =>
         string.Equals(path.TrimEnd('/'), FrameChannelPath.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<AcceptedWebSocket?> AcceptWebSocketAsync(NetworkStream stream, CancellationToken cancellationToken)
+    private static Task<AcceptedWebSocket?> AcceptWebSocketAsync(NetworkStream stream, CancellationToken cancellationToken) =>
+        AcceptWebSocketAsync(stream, AgentAccessToken.Expected, AgentAccessToken.ExpectedKey, cancellationToken);
+
+    /// <summary>
+    /// Answers one handshake. A machine with an agent key takes only the challenge handshake, and the socket
+    /// is handed on only after the host's proof arrived; see <see cref="AgentChallenge"/>. Otherwise the
+    /// token decides, as before.
+    /// </summary>
+    internal static async Task<AcceptedWebSocket?> AcceptWebSocketAsync(
+        NetworkStream stream,
+        string? expectedToken,
+        byte[]? expectedKey,
+        CancellationToken cancellationToken)
     {
         var requestText = await ReadHttpUpgradeRequestAsync(stream, cancellationToken);
         if (requestText is null)
@@ -263,7 +275,17 @@ public sealed class WebSocketAgentServer
             return null;
         }
 
-        if (!AgentAccessToken.IsAuthorized(headers, AgentAccessToken.Expected))
+        string? hostNonce = null;
+        if (expectedKey is not null)
+        {
+            hostNonce = AgentChallenge.HostNonce(headers);
+            if (hostNonce is null)
+            {
+                await WriteHttpResponseAsync(stream, "401 Unauthorized", "This Windows was started with an agent key, and the connection did not ask for the Veil challenge handshake.", cancellationToken);
+                return null;
+            }
+        }
+        else if (!AgentAccessToken.IsAuthorized(headers, expectedToken))
         {
             await WriteHttpResponseAsync(stream, "401 Unauthorized", "This connection did not present the Veil agent token.", cancellationToken);
             return null;
@@ -279,11 +301,18 @@ public sealed class WebSocketAgentServer
         }
 
         var accept = ComputeWebSocketAccept(key);
+        var agentNonce = hostNonce is null ? null : AgentChallenge.NewNonce();
+        var challenge = hostNonce is null
+            ? string.Empty
+            : $"{AgentChallenge.AuthHeaderName}: {AgentChallenge.Scheme}\r\n" +
+              $"{AgentChallenge.AgentNonceHeaderName}: {agentNonce}\r\n" +
+              $"{AgentChallenge.AgentProofHeaderName}: {AgentChallenge.AgentProof(expectedKey!, hostNonce, agentNonce!)}\r\n";
         var response =
             "HTTP/1.1 101 Switching Protocols\r\n" +
             "Connection: Upgrade\r\n" +
             "Upgrade: websocket\r\n" +
             $"Sec-WebSocket-Accept: {accept}\r\n" +
+            challenge +
             "\r\n";
         var responseBytes = Encoding.ASCII.GetBytes(response);
         await stream.WriteAsync(responseBytes, cancellationToken);
@@ -293,7 +322,73 @@ public sealed class WebSocketAgentServer
             subProtocol: null,
             keepAliveInterval: TimeSpan.FromSeconds(30)
         );
+        if (hostNonce is not null
+            && !await ReceiveHostProofAsync(socket, expectedKey!, hostNonce, agentNonce!, HostProofTimeout, cancellationToken))
+        {
+            socket.Dispose();
+            return null;
+        }
         return new AcceptedWebSocket(socket, IsFrameChannelPath(requestPath));
+    }
+
+    /// <summary>How long the host has to send <c>auth.proof</c> after the upgrade.</summary>
+    internal static readonly TimeSpan HostProofTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Largest first message read before the host has proved itself. The proof is about 120 bytes; the
+    /// request limit would let an unproven connection make the agent buffer 96 MiB.
+    /// </summary>
+    internal const int MaximumHostProofBytes = 1024;
+
+    /// <summary>
+    /// Whether the first message is the host's proof for these nonces. Anything else, or nothing within
+    /// <paramref name="timeout"/>, ends the connection before a request is read from it.
+    /// </summary>
+    internal static async Task<bool> ReceiveHostProofAsync(
+        WebSocket socket,
+        byte[] key,
+        string hostNonce,
+        string agentNonce,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        string? message;
+        try
+        {
+            message = await ReceiveTextAsync(socket, deadline.Token, MaximumHostProofBytes);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            socket.Abort();
+            return false;
+        }
+        catch (Exception error) when (error is WebSocketException or IOException)
+        {
+            return false;
+        }
+
+        if (message is null)
+        {
+            return false;
+        }
+        if (AgentChallenge.IsHostProofMessage(message, key, hostNonce, agentNonce))
+        {
+            return true;
+        }
+        try
+        {
+            await socket.CloseOutputAsync(
+                WebSocketCloseStatus.PolicyViolation,
+                "The first message did not prove the agent key.",
+                cancellationToken);
+        }
+        catch (Exception error) when (error is WebSocketException or IOException or ObjectDisposedException)
+        {
+            // The peer is being turned away either way.
+        }
+        return false;
     }
 
     /// <summary>
@@ -305,12 +400,13 @@ public sealed class WebSocketAgentServer
     /// A browser adds <c>Origin</c> to every WebSocket handshake and a page cannot remove it
     /// (<see href="https://www.rfc-editor.org/rfc/rfc6455#section-10.2">RFC 6455, section 10.2</see>). The
     /// Veil host does not send one. This does not stop another program on the Mac, which can leave the
-    /// header out; `AgentAccessToken` keeps those out when the machine carries a token.
+    /// header out; `AgentChallenge`, or `AgentAccessToken` on a machine started by an older Veil, keeps those
+    /// out.
     /// </remarks>
     internal static bool IsFromWebPage(IReadOnlyDictionary<string, string> headers) =>
         headers.ContainsKey("Origin");
 
-    private sealed record AcceptedWebSocket(WebSocket Socket, bool IsFrameChannel);
+    internal sealed record AcceptedWebSocket(WebSocket Socket, bool IsFrameChannel);
 
     private static async Task<string?> ReadHttpUpgradeRequestAsync(NetworkStream stream, CancellationToken cancellationToken)
     {

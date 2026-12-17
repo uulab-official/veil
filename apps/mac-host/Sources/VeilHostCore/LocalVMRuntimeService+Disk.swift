@@ -194,7 +194,7 @@ extension LocalVMRuntimeService: VMDiskManaging {
     }
 
     public func createSnapshot(named name: String) async throws -> VMDiskStatus? {
-        try await performSnapshotAction(name: name, live: { tag, socket in
+        try await performSnapshotAction(name: name, agentSecrets: .savedWithMemory, live: { tag, socket in
             try await snapshotController.create(tag: tag, qmpSocketPath: socket)
         }, offline: { tool, path, tag in
             try tool.createSnapshot(path: path, tag: tag)
@@ -202,7 +202,7 @@ extension LocalVMRuntimeService: VMDiskManaging {
     }
 
     public func restoreSnapshot(named name: String) async throws -> VMDiskStatus? {
-        try await performSnapshotAction(name: name, live: { tag, socket in
+        try await performSnapshotAction(name: name, agentSecrets: .loadedWithMemory, live: { tag, socket in
             try await snapshotController.restore(tag: tag, qmpSocketPath: socket)
         }, offline: { tool, path, tag in
             try tool.applySnapshot(path: path, tag: tag)
@@ -210,7 +210,7 @@ extension LocalVMRuntimeService: VMDiskManaging {
     }
 
     public func deleteSnapshot(named name: String) async throws -> VMDiskStatus? {
-        try await performSnapshotAction(name: name, live: { tag, socket in
+        try await performSnapshotAction(name: name, agentSecrets: .deleted, live: { tag, socket in
             try await snapshotController.delete(tag: tag, qmpSocketPath: socket)
         }, offline: { tool, path, tag in
             try tool.deleteSnapshot(path: path, tag: tag)
@@ -219,8 +219,12 @@ extension LocalVMRuntimeService: VMDiskManaging {
 
     /// A running Windows snapshots memory and disk together through QEMU; a stopped one snapshots the
     /// disk alone through qemu-img, and restoring such a snapshot starts Windows fresh next time.
+    ///
+    /// Memory holds the agent secrets of the boot it was saved in, so those follow a snapshot that has it
+    /// (`GuestAgentAccessStore.snapshotChanged`). A disk alone needs none: a fresh start gets new ones.
     private func performSnapshotAction(
         name: String,
+        agentSecrets: GuestAgentAccessStore.SnapshotChange,
         live: @Sendable (String, String) async throws -> String,
         offline: (QEMUDiskImageTool, String, String) throws -> Void,
         requiresMemoryStateWhenLive: Bool = false
@@ -250,10 +254,14 @@ extension LocalVMRuntimeService: VMDiskManaging {
                 throw VMSnapshotError.qmpUnavailable
             }
             _ = try await live(tag, socket)
+            GuestAgentAccessStore.snapshotChanged(agentSecrets, tag: tag, diskPath: path, directory: agentAccessDirectory)
         case .stopped, .failed, .notConfigured, .unsupported:
             // qemu-img rewrites the qcow2 tables; a QEMU opening the disk meanwhile would corrupt them.
             try await VMDiskRunLock.withExclusiveAccess(toVirtualDiskPath: path) {
                 try offline(diskImageTool, path, tag)
+            }
+            if agentSecrets == .deleted {
+                GuestAgentAccessStore.snapshotChanged(.deleted, tag: tag, diskPath: path, directory: agentAccessDirectory)
             }
         case .starting, .suspended:
             throw VMDiskError.snapshotsNeedRunningOrStoppedWindows

@@ -7,6 +7,7 @@ export const MINIMUM_PROTOCOL_VERSION = 1;
 export const MessageType = Object.freeze({
   AgentHealthRequest: "agent.health.request",
   AgentHealthResponse: "agent.health.response",
+  AuthProof: "auth.proof",
   AppListRequest: "app.list.request",
   AppListResponse: "app.list.response",
   AppLaunchRequest: "app.launch.request",
@@ -75,6 +76,7 @@ export const MessageType = Object.freeze({
 export const MESSAGE_CATALOG = Object.freeze([
   Object.freeze({"type":"agent.health.request","name":"AgentHealthRequest","from":"host","kind":"request","replies":["agent.health.response"],"summary":"Asks the agent for its version, session, and capabilities."}),
   Object.freeze({"type":"agent.health.response","name":"AgentHealthResponse","from":"guest","kind":"response","summary":"The agent's protocol version, build, session, and capabilities."}),
+  Object.freeze({"type":"auth.proof","name":"AuthProof","from":"host","kind":"command","summary":"The host's proof that it holds the machine's agent key: the first message on a connection opened with the challenge handshake."}),
   Object.freeze({"type":"app.list.request","name":"AppListRequest","from":"host","kind":"request","replies":["app.list.response"],"summary":"Asks for the Windows apps the host may launch."}),
   Object.freeze({"type":"app.list.response","name":"AppListResponse","from":"guest","kind":"response","summary":"The launchable Windows apps."}),
   Object.freeze({"type":"app.launch.request","name":"AppLaunchRequest","from":"host","kind":"request","replies":["app.launch.response","window.created"],"summary":"Starts a Windows app, or reuses its open window."}),

@@ -2181,7 +2181,7 @@ struct QEMUWindowsBootPlanTests {
             },
             bootKeySender: { _ in true },
             displayMode: .vncLoopback,
-            agentAccessTokenFileURL: directory.appendingPathComponent("Agent Access/agent-token.smbios")
+            agentAccessDirectory: directory.appendingPathComponent("Agent Access", isDirectory: true)
         )
 
         let state = try await booter.start(profile: profile)
@@ -2195,11 +2195,20 @@ struct QEMUWindowsBootPlanTests {
         #expect(!capture.arguments.contains { $0.hasPrefix("127.0.0.1:") })
         #expect(!capture.arguments.containsSequence(["-display", "cocoa"]))
         #expect(capture.frontmostCallCount == 0)
-        // A cold boot hands Windows the agent token by file, never in the arguments.
-        let tokenFile = directory.appendingPathComponent("Agent Access/agent-token.smbios")
-        let token = try #require(GuestAgentAccessToken.load(fileURL: tokenFile))
-        #expect(capture.arguments.containsSequence(GuestAgentAccessToken.smbiosArguments(fileURL: tokenFile)))
-        #expect(!capture.arguments.contains { $0.contains(token) })
+        // A cold boot hands Windows new agent secrets by file, never in the arguments, and they are the
+        // ones connections use once QEMU runs.
+        let access = try #require(
+            GuestAgentAccessStore.load(directory: directory.appendingPathComponent("Agent Access", isDirectory: true))
+        )
+        let token = try #require(access.token)
+        let key = try #require(access.key)
+        let smbiosFiles = capture.arguments
+            .filter { $0.hasPrefix("type=11,path=") }
+            .map { URL(fileURLWithPath: String($0.dropFirst("type=11,path=".count))) }
+        #expect(smbiosFiles.map(\.lastPathComponent) == ["agent-token.smbios", "agent-key.smbios"])
+        #expect(GuestAgentAccessToken.load(fileURL: smbiosFiles[0]) == token)
+        #expect(GuestAgentChallenge.loadKey(fileURL: smbiosFiles[1]) == key)
+        #expect(!capture.arguments.contains { $0.contains(token) || $0.contains(GuestAgentChallenge.hex(key)) })
 
         let recordURL = directory
             .appendingPathComponent("QEMU Launch", isDirectory: true)

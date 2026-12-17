@@ -802,3 +802,54 @@ Still open:
 - A signed, notarized release needs the Developer ID and notary secrets in the repository; without them
   the release workflow produces an ad-hoc signed build that is not published to the update feed
   (docs/release-updates.md).
+
+## Agent key challenge and secrets per boot on 2026-12-17
+
+- The agent token was one per Mac user for good, and the host sent it in a header to whatever answered on
+  127.0.0.1:18444. Another account that took the port while Windows was off or suspended learned it, and
+  nothing showed the host that an answer came from its own Windows, so that account could also stand in
+  for the agent: windows, clipboard, notifications.
+- Windows now also gets an agent key, and both secrets are new for every cold boot
+  (`GuestAgentAccessStore`). They are prepared in a folder of their own and become the ones connections
+  use once QEMU runs, so a failed start leaves a suspended session's secrets alone. `veil-vmctl` does the
+  same; its bounded smoke boot never commits its secrets.
+- The key is never sent. The host asks for the challenge in the handshake, the agent proves the key in the
+  answer's headers, and the host's first message, `auth.proof`, proves it back (`GuestAgentChallenge`,
+  `AgentChallenge`, `AgentWebSocket`; docs/protocol.md has the bytes and a test vector). A machine with a
+  key refuses every other handshake.
+- Older agents are still reached so Veil Tools can be updated: one that checks the token gets this boot's
+  token after it refused the challenge, and one from 0.1.x, which checks nothing, is used as it answers.
+  Once the agent of a boot has proved the key, neither is accepted for that boot and the token is no
+  longer sent.
+- A snapshot of a running Windows holds the secrets of the boot it was saved in. Loading one under a
+  later boot brought back an agent that proves the earlier key, which the host refused until Windows
+  restarted. A copy of the secrets is now kept with each snapshot that has memory and is used again when
+  the snapshot is loaded, in the app and in `veil-vmctl` (`GuestAgentAccessStore.snapshotChanged`). A
+  snapshot from before this gets back the one token the earlier host had.
+
+Checked:
+
+- QEMU 11.1.3 with EDK2, headless: two `-smbios type=11,path=` options give one type 11 structure with
+  both strings, read back with `smbiosview -t 11` in the UEFI shell.
+- The agent's real handshake code and the host's real socket against each other over a loopback port on
+  the Mac: the host was accepted and its first request arrived after the proof, and a connection with only
+  the token was refused.
+- `URLSessionWebSocketTask` reports the handshake's end to a delegate set on the task and exposes the
+  answer's headers in `response`, with `401` there when the upgrade is refused.
+
+Not checked: a Windows guest. The agent reads the key through the same `GetSystemFirmwareTable` call and
+parser as the token, which a guest has run; the key string itself has not been read by one. Also not
+checked: whether this guest can hibernate. A Windows that came back from its own hibernation file under a
+new QEMU would still hold the secrets of the boot it last started from, and Veil would refuse its agent
+until Windows is restarted; with one token for good that could not happen.
+
+Still open:
+
+- Until the agent of a boot has proved the key once, a peer that does not take up the challenge is treated
+  as an older agent. A boot whose agent never connected leaves that open while Windows is off.
+- A snapshot's secrets are found by the disk's path and the snapshot's name. A disk file that is moved
+  leaves its snapshots without them, and Windows loaded from one must then be restarted to be reached.
+- The connection is authenticated, not encrypted, and a proof is not bound to the bytes that follow it.
+  Both would need the channel itself to be keyed (TLS with a pre-shared key, or a Unix socket).
+- `HostDashboardModel` size, Core Animation uploading each presented image in full, and the IME candidate
+  window position.

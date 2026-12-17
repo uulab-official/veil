@@ -134,7 +134,7 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
     private let suspensionController: QEMUVMSuspensionController
     private let suspensionRecordStore: any VMSuspensionRecordStore
     private let qmpControl: any QEMUQMPControlling
-    private let agentAccessTokenFileURL: URL
+    private let agentAccessDirectory: URL
     private let runLockDirectory: URL
     private var process: Process?
     private var monitorSocketURL: URL?
@@ -153,11 +153,11 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         suspensionController: QEMUVMSuspensionController = QEMUVMSuspensionController(),
         suspensionRecordStore: (any VMSuspensionRecordStore)? = nil,
         qmpControl: any QEMUQMPControlling = QEMUQMPClient(),
-        agentAccessTokenFileURL: URL = GuestAgentAccessToken.defaultFileURL,
+        agentAccessDirectory: URL = GuestAgentAccessStore.defaultDirectoryURL,
         runLockDirectory: URL = VMDiskRunLock.defaultDirectory
     ) {
         self.fixedDiagnosticsDirectory = diagnosticsDirectory
-        self.agentAccessTokenFileURL = agentAccessTokenFileURL
+        self.agentAccessDirectory = agentAccessDirectory
         self.runLockDirectory = runLockDirectory
         self.planBuilder = planBuilder
         self.tpmEmulatorRunner = tpmEmulatorRunner
@@ -227,8 +227,17 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
     ) async throws -> VMRuntimeState {
         let isResuming = incomingMemoryStatePath != nil
         // A cold boot only: Windows reads SMBIOS as it starts, and a resumed Windows keeps the tables it
-        // booted with. Settled before anything is started, so a failure leaves nothing running.
-        let tokenArguments = isResuming ? [] : try agentAccessTokenArguments()
+        // booted with. Settled before anything is started, so a failure leaves nothing running. The new
+        // secrets become the ones connections use only once this QEMU runs; until then a suspended session,
+        // or a Windows this start turns out to collide with, keeps the ones it has.
+        let agentBoot = isResuming ? nil : try prepareAgentBoot()
+        var agentBootCommitted = false
+        defer {
+            if !agentBootCommitted {
+                agentBoot?.discard()
+            }
+        }
+        let tokenArguments = agentBoot?.smbiosArguments ?? []
         let plan = try planBuilder(profile)
         let readiness = QEMUWindowsReadinessDoctor().makeReport(profile: profile, plan: plan)
         guard readiness.overallState == .ready else {
@@ -299,6 +308,16 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             throw VMRuntimeError.qemuExitedAtLaunch(status: process.terminationStatus, detail: detail)
         }
         Self.restrictToOwner([monitorSocketURL, qmpSocketURL, vncSocketURL].compactMap { $0 })
+        if let agentBoot {
+            do {
+                try agentBoot.commit()
+            } catch {
+                // Windows runs with secrets Veil could not keep: its agent stays out of reach until
+                // Windows is started again.
+                VeilLog.runtime.error("Could not store the Windows agent secrets: \(String(describing: error))")
+            }
+            agentBootCommitted = true
+        }
         self.process = process
         self.monitorSocketURL = monitorSocketURL
         self.qmpSocketURL = qmpSocketURL
@@ -330,14 +349,13 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         return .running
     }
 
-    /// The arguments that hand Windows the agent token. A Windows started without one has an agent that any
-    /// account on the Mac can drive, so the start stops when the token cannot be stored.
-    private func agentAccessTokenArguments() throws -> [String] {
+    /// The secrets this boot hands Windows. A Windows started without them has an agent that any account on
+    /// the Mac can drive, so the start stops when they cannot be stored.
+    private func prepareAgentBoot() throws -> PendingGuestAgentBoot {
         do {
-            _ = try GuestAgentAccessToken.loadOrCreate(fileURL: agentAccessTokenFileURL)
-            return GuestAgentAccessToken.smbiosArguments(fileURL: agentAccessTokenFileURL)
+            return try GuestAgentAccessStore.prepareBoot(directory: agentAccessDirectory)
         } catch {
-            VeilLog.runtime.error("Could not store the Windows agent token: \(String(describing: error))")
+            VeilLog.runtime.error("Could not store the Windows agent secrets: \(String(describing: error))")
             throw VMRuntimeError.agentTokenUnavailable(String(describing: error))
         }
     }

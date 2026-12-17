@@ -162,7 +162,7 @@ struct TPMEmulatorCleanupTests {
             frontmostRunner: {},
             bootKeySender: { _ in true },
             displayMode: .vncLoopback,
-            agentAccessTokenFileURL: machine.directory.appendingPathComponent("Agent Access/agent-token.smbios"),
+            agentAccessDirectory: machine.directory.appendingPathComponent("Agent Access", isDirectory: true),
             runLockDirectory: machine.directory.appendingPathComponent("RunLocks", isDirectory: true)
         )
     }
@@ -196,6 +196,27 @@ struct TPMEmulatorCleanupTests {
         }
 
         #expect(events.all == ["tpm-start", "tpm-stop"])
+    }
+
+    @Test("a start that fails leaves the agent secrets of the Windows before it")
+    func failedLaunchKeepsTheAgentSecrets() async throws {
+        let machine = try makeMachine()
+        let access = machine.directory.appendingPathComponent("Agent Access", isDirectory: true)
+        _ = try await makeBooter(machine, events: Events()) { _ in }.start(profile: machine.profile)
+        let running = try #require(GuestAgentAccessStore.load(directory: access))
+        #expect(running.key != nil)
+
+        struct LaunchFailure: Error {}
+        let failing = makeBooter(machine, events: Events()) { _ in throw LaunchFailure() }
+        await #expect(throws: LaunchFailure.self) {
+            _ = try await failing.start(profile: machine.profile)
+        }
+
+        #expect(GuestAgentAccessStore.load(directory: access) == running)
+        // Only the files the first QEMU was given are left; the failed start's are gone.
+        let prepared = try FileManager.default.contentsOfDirectory(at: access, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("boot-") }
+        #expect(prepared.count == 1)
     }
 
     @Test("QEMU runs in its launch folder, and a start that works keeps the emulator")

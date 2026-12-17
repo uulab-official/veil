@@ -7,6 +7,8 @@ public enum MessageType: String, Codable, Sendable, CaseIterable {
     case agentHealthRequest = "agent.health.request"
     /// The agent's protocol version, build, session, and capabilities.
     case agentHealthResponse = "agent.health.response"
+    /// The host's proof that it holds the machine's agent key: the first message on a connection opened with the challenge handshake.
+    case authProof = "auth.proof"
     /// Asks for the Windows apps the host may launch.
     case appListRequest = "app.list.request"
     /// The launchable Windows apps.

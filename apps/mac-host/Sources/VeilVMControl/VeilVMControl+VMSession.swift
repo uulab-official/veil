@@ -380,15 +380,25 @@ extension VeilVMControl {
                 }
 
                 let tag = name ?? ""
+                // The memory in a snapshot holds the agent secrets of the boot it was saved in, so they
+                // follow it here as they do in the app.
+                var agentSecrets: (change: GuestAgentAccessStore.SnapshotChange, tag: String)?
                 switch action {
                 case .create:
-                    _ = try await controller.create(tag: tag, qmpSocketPath: qmpSocketPath)
+                    agentSecrets = (.savedWithMemory, try await controller.create(tag: tag, qmpSocketPath: qmpSocketPath))
                 case .restore:
-                    _ = try await controller.restore(tag: tag, qmpSocketPath: qmpSocketPath)
+                    agentSecrets = (.loadedWithMemory, try await controller.restore(tag: tag, qmpSocketPath: qmpSocketPath))
                 case .delete:
-                    _ = try await controller.delete(tag: tag, qmpSocketPath: qmpSocketPath)
+                    agentSecrets = (.deleted, try await controller.delete(tag: tag, qmpSocketPath: qmpSocketPath))
                 case .list:
                     break
+                }
+                if let agentSecrets, let systemDiskPath = capability.systemDiskPath {
+                    GuestAgentAccessStore.snapshotChanged(
+                        agentSecrets.change,
+                        tag: agentSecrets.tag,
+                        diskPath: systemDiskPath
+                    )
                 }
                 snapshots = (try? await controller.list(qmpSocketPath: qmpSocketPath)) ?? []
             }

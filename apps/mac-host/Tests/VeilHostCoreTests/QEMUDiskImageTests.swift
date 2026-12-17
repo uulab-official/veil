@@ -208,7 +208,38 @@ struct QEMUDiskImageTests {
                 automaticInstallMediaBuilder: StubMediaBuilder(),
                 firmwareVarsTemplatePaths: [],
                 installationDiscarder: { [discarded] in try discarded.record($0) },
-                diskImageTool: tool ? fake.tool : nil
+                diskImageTool: tool ? fake.tool : nil,
+                agentAccessDirectory: agentAccessDirectory
+            )
+        }
+
+        var agentAccessDirectory: URL {
+            home.appendingPathComponent("Agent Access", isDirectory: true)
+        }
+
+        /// A service that finds Windows running from `diskPath`, with its snapshot jobs answered by `qmp`.
+        func runningService(diskPath: String, qmp: JobQMP) -> LocalVMRuntimeService {
+            let record = QEMULaunchRecord(
+                pid: 4_242,
+                executablePath: "/opt/homebrew/bin/qemu-system-aarch64",
+                arguments: ["-drive", "if=none,id=system,format=qcow2,file=\(diskPath)"],
+                processLogPath: home.appendingPathComponent("qemu.log").path,
+                monitorSocketPath: home.appendingPathComponent("monitor.sock").path,
+                qmpSocketPath: home.appendingPathComponent("qmp.sock").path,
+                startedAt: Date(timeIntervalSince1970: 1_782_752_400)
+            )
+            return LocalVMRuntimeService(
+                profileStore: store,
+                defaultHomeDirectory: home,
+                qemuLaunchRecordStore: RunningLaunchRecordStore(record: record),
+                automaticInstallMediaBuilder: StubMediaBuilder(),
+                consoleScreenshotRefresher: { _, _ in },
+                qemuLaunchProcessIsRunning: { $0 == 4_242 },
+                firmwareVarsTemplatePaths: [],
+                installationDiscarder: { [discarded] in try discarded.record($0) },
+                diskImageTool: fake.tool,
+                snapshotController: QEMUSnapshotController(qmp: qmp, sleeper: { _ in }, makeJobID: { "job-1" }),
+                agentAccessDirectory: agentAccessDirectory
             )
         }
     }
@@ -318,10 +349,60 @@ struct QEMUDiskImageTests {
         }
     }
 
+    @Test("a snapshot of a running Windows keeps the agent secrets of its boot and brings them back")
+    func liveSnapshotsCarryAgentSecrets() async throws {
+        let directory = try temporaryDirectory()
+        let diskURL = directory.appendingPathComponent("Windows 11 Arm.qcow2")
+        try Data(QEMUDiskImageFormat.qcow2Magic + [0, 0, 0, 3]).write(to: diskURL)
+        let fixture = try await makeFixture(diskPath: diskURL.path)
+        fixture.fake.replies["snapshot"] = QEMUProcessOutcome(
+            terminationStatus: 0,
+            standardOutput: """
+            Snapshot list:
+            ID        TAG               VM_SIZE                DATE        VM_CLOCK     ICOUNT
+            1         before-update   1.2 GiB 2026-11-05 14:00:53  0000:05:00.000         --
+            """
+        )
+        let qmp = JobQMP()
+        let service = fixture.runningService(diskPath: diskURL.path, qmp: qmp)
+        let agentAccess = fixture.agentAccessDirectory
+
+        try GuestAgentAccessStore.prepareBoot(directory: agentAccess).commit()
+        let saved = try #require(GuestAgentAccessStore.load(directory: agentAccess))
+        _ = try await service.createSnapshot(named: "before-update")
+
+        // Windows is started again and gets new secrets. Its memory no longer holds the saved ones.
+        try GuestAgentAccessStore.prepareBoot(directory: agentAccess).commit()
+        #expect(GuestAgentAccessStore.load(directory: agentAccess) != saved)
+
+        _ = try await service.restoreSnapshot(named: "before-update")
+        #expect(GuestAgentAccessStore.load(directory: agentAccess) == saved)
+
+        let kept = agentAccess.appendingPathComponent("Snapshots", isDirectory: true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: kept.path).count == 1)
+        _ = try await service.deleteSnapshot(named: "before-update")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: kept.path).isEmpty)
+
+        let jobs = await qmp.commands.filter { $0 != .queryJobs && $0 != .jobDismiss(jobID: "job-1") }
+        #expect(jobs == [
+            .snapshotSave(jobID: "job-1", tag: "before-update", node: "veil-system"),
+            .snapshotLoad(jobID: "job-1", tag: "before-update", node: "veil-system"),
+            .snapshotDelete(jobID: "job-1", tag: "before-update", node: "veil-system")
+        ])
+    }
+
     @Test("a disk named like the converted copy gets a distinct qcow2 name")
     func convertedNames() {
         #expect(LocalVMRuntimeService.convertedDiskURL(for: URL(fileURLWithPath: "/vm/Windows 11 Arm.img")).path == "/vm/Windows 11 Arm.qcow2")
         #expect(LocalVMRuntimeService.convertedDiskURL(for: URL(fileURLWithPath: "/vm/disk.qcow2")).path == "/vm/disk-converted.qcow2")
+    }
+}
+
+private struct RunningLaunchRecordStore: QEMULaunchRecordStore {
+    var record: QEMULaunchRecord?
+
+    func loadLatest() async throws -> QEMULaunchRecord? {
+        record
     }
 }
 
