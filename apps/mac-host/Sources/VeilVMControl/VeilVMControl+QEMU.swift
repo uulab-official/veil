@@ -135,12 +135,17 @@ extension VeilVMControl {
             .appendingPathComponent("veil-qemu-smoke-\(UUID().uuidString.prefix(8)).sock")
         let qmpSocketURL = URL(fileURLWithPath: "/tmp")
             .appendingPathComponent("veil-qemu-smoke-\(UUID().uuidString.prefix(8)).qmp.sock")
+        // The smoke boot ends here and nothing connects to its agent, so its secrets are never made the
+        // ones connections use. It still gets some: a Windows without them has an agent any account on the
+        // Mac can drive for as long as it runs.
+        let agentBoot = try GuestAgentAccessStore.prepareBoot()
+        defer { agentBoot.discard() }
         let arguments = QEMUWindowsBootSmokePlanner().makeArguments(
             from: plan,
             serialLogPath: serialLogURL.path,
             monitorSocketPath: monitorSocketURL.path,
             qmpSocketPath: qmpSocketURL.path
-        ) + (try diskRunLockArguments(for: profile)) + (try agentTokenArguments())
+        ) + (try diskRunLockArguments(for: profile)) + agentBoot.smbiosArguments
         try QEMUVMRuntimeBooter.startTPMEmulatorIfNeeded(plan: plan)
         // A QEMU that connected takes swtpm down with it; one that never did leaves it behind.
         defer { QEMUVMRuntimeBooter.stopUnclaimedTPMEmulator(plan: plan) }
@@ -247,6 +252,15 @@ extension VeilVMControl {
         let vncDisplay = vncPort.map { max($0 - 5_900, 0) }
         FileManager.default.createFile(atPath: processLogURL.path, contents: nil)
         let logHandle = try FileHandle(forWritingTo: processLogURL)
+        // As the app does: the secrets of this boot become the ones connections use once QEMU runs
+        // (`GuestAgentAccessStore`).
+        let agentBoot = try GuestAgentAccessStore.prepareBoot()
+        var agentBootCommitted = false
+        defer {
+            if !agentBootCommitted {
+                agentBoot.discard()
+            }
+        }
         let launchArguments = QEMUWindowsBootLaunchPlanner().makeArguments(
             from: plan,
             serialLogPath: serialLogURL.path,
@@ -255,7 +269,7 @@ extension VeilVMControl {
             bootDiskFirst: !shouldSendInstallerBootKey,
             displayMode: bootDisplayMode,
             vncDisplay: vncDisplay
-        ) + (try diskRunLockArguments(for: profile)) + (try agentTokenArguments())
+        ) + (try diskRunLockArguments(for: profile)) + agentBoot.smbiosArguments
 
         try? FileManager.default.removeItem(at: qemuPIDURL)
         let process = Process()
@@ -303,6 +317,8 @@ extension VeilVMControl {
                 processLogPath: processLogURL.path
             )
         }
+        try agentBoot.commit()
+        agentBootCommitted = true
 
         let record = QEMULaunchRecord(
             provider: plan.provider,
@@ -785,13 +801,6 @@ extension VeilVMControl {
 
     /// The same disk run lock the app's QEMU holds (`VMDiskRunLock`), so a QEMU started here and one started
     /// by the app, or a disk task in the app, can never have the disk open together.
-    /// The agent token for the Windows that starts, as the app hands it over; see `GuestAgentAccessToken`.
-    /// Without it the agent accepts connections from any account on the Mac.
-    private static func agentTokenArguments() throws -> [String] {
-        _ = try GuestAgentAccessToken.loadOrCreate()
-        return GuestAgentAccessToken.smbiosArguments()
-    }
-
     private static func diskRunLockArguments(for profile: VMProfile) throws -> [String] {
         guard let diskPath = profile.virtualDiskPath, !diskPath.isEmpty else {
             return []

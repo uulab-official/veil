@@ -346,7 +346,7 @@ struct AgentConnectionPoolURLSessionTests {
         let server = try LoopbackAgentServer()
         let url = try await server.start()
         defer { server.stop() }
-        let transport = URLSessionWebSocketTransport(url: url, accessToken: { nil })
+        let transport = URLSessionWebSocketTransport(url: url, access: .fixed(nil))
 
         for id in ["a", "b", "c"] {
             let replies = try await transport.send(request(id), expectedReplies: 1, replyTimeout: 5)

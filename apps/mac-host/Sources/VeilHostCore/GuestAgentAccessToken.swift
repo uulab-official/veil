@@ -1,28 +1,23 @@
 import Foundation
-import Security
 
-/// The secret that keeps other accounts on the Mac off the Windows agent.
+/// The secret that keeps other accounts on the Mac off a Windows agent from before the challenge handshake.
 ///
 /// The agent's port is forwarded to 127.0.0.1, which every account on the Mac can open, and its connection
-/// types into Windows, starts programs, and reads the clipboard. Veil keeps one random token per Mac user in
-/// a file only that user can read, hands it to Windows as an SMBIOS OEM string through
-/// `-smbios type=11,path=` (the path, so the token is not in QEMU's arguments, which other accounts can
-/// list), and sends it with every connection in `X-Veil-Agent-Token`. An agent that finds the token in its
-/// SMBIOS tables refuses connections without it; see `AgentAccessToken` in the agent.
+/// types into Windows, starts programs, and reads the clipboard. Veil hands Windows a random token as an
+/// SMBIOS OEM string through `-smbios type=11,path=` (the path, so the token is not in QEMU's arguments,
+/// which other accounts can list), and an agent that finds it refuses connections without it in
+/// `X-Veil-Agent-Token`; see `AgentAccessToken` in the agent.
 ///
-/// Windows reads SMBIOS when it starts, so a token takes effect from the next Windows start, not on resume.
+/// The token is sent, so whatever answers on the port learns it. An agent that knows the challenge
+/// handshake takes only that and ignores the token (`GuestAgentChallenge`); Veil presents the token only to
+/// an agent that turned the challenge down. `GuestAgentAccessStore` keeps both secrets, new for every cold
+/// boot.
 public enum GuestAgentAccessToken {
     public static let headerName = "X-Veil-Agent-Token"
     public static let oemStringPrefix = "org.uulab.veil.agent-token="
 
-    public static var defaultFileURL: URL {
-        VeilApplicationSupport.directory
-            .appendingPathComponent("Agent Access", isDirectory: true)
-            .appendingPathComponent("agent-token.smbios")
-    }
-
-    /// The stored token, or nil when there is none yet.
-    public static func load(fileURL: URL = defaultFileURL) -> String? {
+    /// The token in a file that holds the OEM string, or nil.
+    public static func load(fileURL: URL) -> String? {
         guard let text = try? String(contentsOf: fileURL, encoding: .utf8),
               text.hasPrefix(oemStringPrefix) else {
             return nil
@@ -31,47 +26,8 @@ public enum GuestAgentAccessToken {
         return token.count >= 32 && token.allSatisfy(\.isHexDigit) ? token : nil
     }
 
-    /// The stored token, created first if there is none. The folder is owner-only (0700) and the file
-    /// owner-read-write (0600). An existing token is never replaced: a running Windows holds the one it
-    /// started with, and a new one would lock Veil out of it until Windows restarts.
-    public static func loadOrCreate(fileURL: URL = defaultFileURL) throws -> String {
-        if let token = load(fileURL: fileURL) {
-            return token
-        }
-        let directory = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        let token = bytes.map { String(format: "%02x", $0) }.joined()
-        // Written without a newline: QEMU puts the file's bytes into the OEM string as they are.
-        let created = FileManager.default.createFile(
-            atPath: fileURL.path,
-            contents: Data((oemStringPrefix + token).utf8),
-            attributes: [.posixPermissions: 0o600]
-        )
-        guard created else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        return token
-    }
-
-    /// The token as it is now, read again at most every two seconds. A connection must not use a token read
-    /// when Veil started: the file is first created when Windows starts, which can be after that, and every
-    /// connection from then on would be refused until Veil restarted.
-    public static func current(fileURL: URL = defaultFileURL, now: Date = Date()) -> String? {
-        CurrentTokenCache.shared.value(fileURL: fileURL, now: now)
-    }
-
-    /// QEMU's arguments for a cold boot. QEMU option values escape a comma by doubling it.
-    public static func smbiosArguments(fileURL: URL = defaultFileURL) -> [String] {
+    /// QEMU's arguments for one OEM string kept in a file. QEMU option values escape a comma by doubling it.
+    public static func smbiosArguments(fileURL: URL) -> [String] {
         ["-smbios", "type=11,path=\(fileURL.path.replacingOccurrences(of: ",", with: ",,"))"]
     }
 
@@ -82,28 +38,5 @@ public enum GuestAgentAccessToken {
             request.setValue(token, forHTTPHeaderField: headerName)
         }
         return request
-    }
-}
-
-private final class CurrentTokenCache: @unchecked Sendable {
-    static let shared = CurrentTokenCache()
-    private static let lifetime: TimeInterval = 2
-
-    private let lock = NSLock()
-    private var fileURL: URL?
-    private var token: String?
-    private var readAt: Date?
-
-    func value(fileURL: URL, now: Date) -> String? {
-        lock.withLock {
-            if let readAt, self.fileURL == fileURL, now.timeIntervalSince(readAt) >= 0,
-               now.timeIntervalSince(readAt) < Self.lifetime {
-                return token
-            }
-            token = GuestAgentAccessToken.load(fileURL: fileURL)
-            self.fileURL = fileURL
-            readAt = now
-            return token
-        }
     }
 }

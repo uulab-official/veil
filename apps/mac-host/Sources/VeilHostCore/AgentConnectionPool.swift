@@ -276,20 +276,18 @@ final class AgentConnectionPool: @unchecked Sendable {
 }
 
 final class URLSessionAgentSocket: AgentSocketConnection, @unchecked Sendable {
-    private let task: URLSessionWebSocketTask
+    private let socket: AgentWebSocket
 
-    init(task: URLSessionWebSocketTask, maximumMessageSize: Int) {
-        self.task = task
-        task.maximumMessageSize = maximumMessageSize
-        task.resume()
+    init(socket: AgentWebSocket) {
+        self.socket = socket
     }
 
     func send(_ message: Data) async throws {
-        try await task.send(.data(message))
+        try await socket.send(.data(message))
     }
 
     func receive() async throws -> Data {
-        switch try await task.receive() {
+        switch try await socket.receive() {
         case .data(let data):
             return data
         case .string(let text):
@@ -300,6 +298,6 @@ final class URLSessionAgentSocket: AgentSocketConnection, @unchecked Sendable {
     }
 
     func close() {
-        task.cancel(with: .normalClosure, reason: nil)
+        socket.cancel()
     }
 }

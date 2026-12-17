@@ -17,26 +17,26 @@ public enum URLSessionWebSocketTransportError: Error, LocalizedError, Equatable,
 public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
     private let url: URL
     private let session: URLSession
-    /// Sent with every connection; see `GuestAgentAccessToken`.
-    private let accessToken: @Sendable () -> String?
+    /// What every connection proves itself with; see `AgentWebSocket`.
+    private let access: GuestAgentAccessSource
     /// Request connections kept open between requests; see `PooledAgentSocket`.
     let pool: AgentConnectionPool
 
     public init(
         url: URL,
         session: URLSession = .shared,
-        accessToken: @escaping @Sendable () -> String? = { GuestAgentAccessToken.current() }
+        access: GuestAgentAccessSource = .store
     ) {
         self.url = url
         self.session = session
-        self.accessToken = accessToken
-        self.pool = Self.makePool(url: url, session: session, accessToken: accessToken)
+        self.access = access
+        self.pool = Self.makePool(url: url, session: session, access: access)
     }
 
     public init(
         url: URL,
         requestTimeout: TimeInterval,
-        accessToken: @escaping @Sendable () -> String? = { GuestAgentAccessToken.current() }
+        access: GuestAgentAccessSource = .store
     ) {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = requestTimeout
@@ -44,32 +44,37 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         let session = URLSession(configuration: configuration)
         self.url = url
         self.session = session
-        self.accessToken = accessToken
-        self.pool = Self.makePool(url: url, session: session, accessToken: accessToken)
+        self.access = access
+        self.pool = Self.makePool(url: url, session: session, access: access)
     }
 
     init(url: URL, pool: AgentConnectionPool) {
         self.url = url
         self.session = .shared
-        self.accessToken = { nil }
+        self.access = .fixed(nil)
         self.pool = pool
     }
 
     private static func makePool(
         url: URL,
         session: URLSession,
-        accessToken: @escaping @Sendable () -> String?
+        access: GuestAgentAccessSource
     ) -> AgentConnectionPool {
         AgentConnectionPool(isUnsolicited: isUnsolicitedEvent) {
             URLSessionAgentSocket(
-                task: session.webSocketTask(with: GuestAgentAccessToken.request(for: url, token: accessToken())),
-                maximumMessageSize: maximumMessageByteCount
+                socket: AgentWebSocket(
+                    url: url,
+                    session: session,
+                    maximumMessageSize: maximumMessageByteCount,
+                    access: access
+                )
             )
         }
     }
 
-    private func webSocketTask() -> URLSessionWebSocketTask {
-        session.webSocketTask(with: GuestAgentAccessToken.request(for: url, token: accessToken()))
+    /// A connection of its own, already connecting.
+    private func agentSocket() -> AgentWebSocket {
+        AgentWebSocket(url: url, session: session, maximumMessageSize: Self.maximumMessageByteCount, access: access)
     }
 
     public func send(_ message: Data, expectedReplies: Int) async throws -> [Data] {
@@ -249,30 +254,26 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         ) { continuation in
             // This connection only listens. The agent stops sending events to a connection once that
             // connection has sent a request, so nothing may be sent on it.
-            let task = webSocketTask()
-            task.maximumMessageSize = Self.maximumMessageByteCount
-            task.resume()
+            let task = agentSocket()
             // Asks for the windows already open in Windows, on a connection of its own. The answers are
             // passed into this stream as the `window.created` events they are, so they are handled like any
             // window that opens later. When the request went out on the listening connection, every event
             // after the answer was lost: layouts, new and closed windows, the clipboard, notifications.
-            let listTask = webSocketTask()
-            listTask.maximumMessageSize = Self.maximumMessageByteCount
-            listTask.resume()
+            let listTask = agentSocket()
 
             continuation.onTermination = { @Sendable _ in
-                task.cancel(with: .normalClosure, reason: nil)
-                listTask.cancel(with: .normalClosure, reason: nil)
+                task.cancel()
+                listTask.cancel()
             }
 
             let listTimeout = Task {
                 try? await Task.sleep(for: Self.windowListTimeout)
-                listTask.cancel(with: .normalClosure, reason: nil)
+                listTask.cancel()
             }
             Task {
                 defer {
                     listTimeout.cancel()
-                    listTask.cancel(with: .normalClosure, reason: nil)
+                    listTask.cancel()
                 }
                 // Best effort: without the list, windows still arrive as the guest reports them.
                 guard (try? await listTask.send(.string(Self.windowListRequestText))) != nil else {

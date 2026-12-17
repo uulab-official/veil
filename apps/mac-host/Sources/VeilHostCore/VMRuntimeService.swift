@@ -241,7 +241,7 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
     case qemuAlreadyRunning(pid: Int32)
     /// Another QEMU or a Veil disk task (convert, grow, offline snapshot) owns the disk; see `VMDiskRunLock`.
     case virtualDiskBusy
-    /// The agent token could not be stored; see `GuestAgentAccessToken`.
+    /// The agent secrets of the boot could not be stored; see `GuestAgentAccessStore`.
     case agentTokenUnavailable(String)
     /// QEMU exited within moments of starting: it refused an argument, could not open a file, or found
     /// the disk in use. `detail` is the end of its output.

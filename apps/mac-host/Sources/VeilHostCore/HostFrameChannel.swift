@@ -69,17 +69,17 @@ public struct URLSessionFrameChannel: HostFrameChannel {
 
     private let url: URL
     private let session: URLSession
-    /// Sent with the connection; see `GuestAgentAccessToken`.
-    private let accessToken: @Sendable () -> String?
+    /// What the connection proves itself with; see `AgentWebSocket`.
+    private let access: GuestAgentAccessSource
 
     public init(
         url: URL,
         session: URLSession = .shared,
-        accessToken: @escaping @Sendable () -> String? = { GuestAgentAccessToken.current() }
+        access: GuestAgentAccessSource = .store
     ) {
         self.url = url
         self.session = session
-        self.accessToken = accessToken
+        self.access = access
     }
 
     /// Derives the frame channel endpoint from the agent control endpoint.
@@ -144,11 +144,10 @@ public struct URLSessionFrameChannel: HostFrameChannel {
             WindowFrameChannelMessage.self,
             bufferingPolicy: .bufferingNewest(Self.frameBufferMessageCount)
         ) { continuation in
-            let task = session.webSocketTask(with: GuestAgentAccessToken.request(for: url, token: accessToken()))
-            task.resume()
+            let task = AgentWebSocket(url: url, session: session, access: access)
 
             continuation.onTermination = { @Sendable _ in
-                task.cancel(with: .normalClosure, reason: nil)
+                task.cancel()
             }
 
             Task {
