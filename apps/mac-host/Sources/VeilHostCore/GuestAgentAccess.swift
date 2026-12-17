@@ -37,7 +37,8 @@ public enum GuestAgentAccessError: Error, Equatable, LocalizedError, Sendable {
 /// `-smbios type=11,path=`, and become the ones connections use only once that QEMU is running
 /// (`PendingGuestAgentBoot.commit`): a start that fails leaves the secrets of a suspended session, or of a
 /// Windows that is still running, in place. Windows reads SMBIOS when it starts, so a resumed session keeps
-/// the secrets it booted with and none are prepared for it.
+/// the secrets it booted with and none are prepared for it. A snapshot that holds Windows' memory keeps a
+/// copy of its own (`snapshotChanged`).
 public enum GuestAgentAccessStore {
     static let tokenFileName = "agent-token.smbios"
     static let keyFileName = "agent-key.smbios"
@@ -126,7 +127,7 @@ public enum GuestAgentAccessStore {
         GuestAgentChallenge.hex(Data(SHA256.hash(data: Data("veil-agent-proven\n".utf8) + key)))
     }
 
-    private static func createOwnerOnlyDirectory(_ directory: URL) throws {
+    static func createOwnerOnlyDirectory(_ directory: URL) throws {
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,
@@ -189,6 +190,7 @@ public struct PendingGuestAgentBoot: Sendable {
     /// `prepareBoot` clears them away later.
     public func commit() throws {
         let files = FileManager.default
+        GuestAgentAccessStore.setAsideEarlierToken(directory: storeDirectory)
         try? files.removeItem(at: storeDirectory.appendingPathComponent(GuestAgentAccessStore.provenFileName))
         for name in [GuestAgentAccessStore.keyFileName, GuestAgentAccessStore.tokenFileName] {
             let data = try Data(contentsOf: pendingDirectory.appendingPathComponent(name))

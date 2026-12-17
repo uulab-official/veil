@@ -27,6 +27,8 @@ public struct LocalVMRuntimeService: VMRuntimeService {
     let snapshotController: QEMUSnapshotController
     let qmpController: any QEMUQMPControlling
     let tabletPositionSync: QEMUTabletPositionSync
+    /// Where the agent secrets of the running Windows and of its snapshots are; see `GuestAgentAccessStore`.
+    let agentAccessDirectory: URL
 
     public init(
         profileStore: any VMProfileStore = JSONVMProfileStore(),
@@ -50,7 +52,8 @@ public struct LocalVMRuntimeService: VMRuntimeService {
         installationDiscarder: @escaping @Sendable (URL) throws -> Void = LocalVMRuntimeService.moveToTrash,
         diskImageTool: QEMUDiskImageTool? = QEMUDiskImageTool.located(),
         snapshotController: QEMUSnapshotController = QEMUSnapshotController(),
-        qmpController: any QEMUQMPControlling = QEMUQMPClient()
+        qmpController: any QEMUQMPControlling = QEMUQMPClient(),
+        agentAccessDirectory: URL = GuestAgentAccessStore.defaultDirectoryURL
     ) {
         self.profileStore = profileStore
         self.defaultHomeDirectory = defaultHomeDirectory
@@ -74,6 +77,7 @@ public struct LocalVMRuntimeService: VMRuntimeService {
         self.diskImageTool = diskImageTool
         self.snapshotController = snapshotController
         self.qmpController = qmpController
+        self.agentAccessDirectory = agentAccessDirectory
         self.firmwareVarsTemplatePaths = firmwareVarsTemplatePaths
             ?? (
                 LocalQEMUWindowsBootPlanFactory.defaultSecureFirmwareVarsTemplatePaths(homeDirectory: defaultHomeDirectory)
