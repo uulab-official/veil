@@ -1,0 +1,11 @@
+{
+  "type": "host.folder.unmount.response",
+  "requestId": "req_host_folder_unmount",
+  "protocolVersion": 1,
+  "hostFolder": {
+    "isMounted": false,
+    "driveLetter": "M",
+    "uncPath": null,
+    "message": null
+  }
+}

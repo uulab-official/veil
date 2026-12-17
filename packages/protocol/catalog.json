@@ -1,0 +1,578 @@
+{
+  "$comment": "The one list of Veil host/guest message types. Edit this file, then run `npm --prefix packages/protocol run generate`; see packages/protocol/README.md.",
+  "protocolVersion": 1,
+  "minimumProtocolVersion": 1,
+  "messages": [
+    {
+      "type": "agent.health.request",
+      "name": "AgentHealthRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "agent.health.response"
+      ],
+      "summary": "Asks the agent for its version, session, and capabilities."
+    },
+    {
+      "type": "agent.health.response",
+      "name": "AgentHealthResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The agent's protocol version, build, session, and capabilities."
+    },
+    {
+      "type": "app.list.request",
+      "name": "AppListRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "app.list.response"
+      ],
+      "summary": "Asks for the Windows apps the host may launch."
+    },
+    {
+      "type": "app.list.response",
+      "name": "AppListResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The launchable Windows apps."
+    },
+    {
+      "type": "app.launch.request",
+      "name": "AppLaunchRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "app.launch.response",
+        "window.created"
+      ],
+      "summary": "Starts a Windows app, or reuses its open window."
+    },
+    {
+      "type": "app.launch.response",
+      "name": "AppLaunchResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Whether the launch was accepted, followed by the window's window.created."
+    },
+    {
+      "type": "file.open.request",
+      "name": "FileOpenRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "file.open.response",
+        "window.created"
+      ],
+      "summary": "Writes a file sent inline into Windows and opens it in an app."
+    },
+    {
+      "type": "file.open.shared.request",
+      "name": "SharedFileOpenRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "file.open.response",
+        "window.created"
+      ],
+      "summary": "Opens a file from the shared folder in an app."
+    },
+    {
+      "type": "file.open.response",
+      "name": "FileOpenResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Whether the open was accepted, followed by the window's window.created."
+    },
+    {
+      "type": "window.created",
+      "name": "WindowCreated",
+      "from": "guest",
+      "kind": "event",
+      "summary": "A top-level window to mirror."
+    },
+    {
+      "type": "window.list.request",
+      "name": "WindowListRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "window.list.response",
+        "window.created"
+      ],
+      "summary": "Asks for the windows already open."
+    },
+    {
+      "type": "window.list.response",
+      "name": "WindowListResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The open windows' IDs, each followed by its window.created."
+    },
+    {
+      "type": "window.updated",
+      "name": "WindowUpdated",
+      "from": "guest",
+      "kind": "event",
+      "unsolicited": true,
+      "summary": "A mirrored window's title, bounds, or state changed."
+    },
+    {
+      "type": "window.closed",
+      "name": "WindowClosed",
+      "from": "guest",
+      "kind": "event",
+      "unsolicited": true,
+      "summary": "A mirrored window closed."
+    },
+    {
+      "type": "window.frame",
+      "name": "WindowFrame",
+      "from": "guest",
+      "kind": "event",
+      "unsolicited": true,
+      "summary": "A JSON-encoded image of a window."
+    },
+    {
+      "type": "window.frame.unchanged",
+      "name": "WindowFrameUnchanged",
+      "from": "guest",
+      "kind": "event",
+      "unsolicited": true,
+      "summary": "A window's pixels did not change since the last frame."
+    },
+    {
+      "type": "window.frame.subscribe",
+      "name": "WindowFrameSubscribe",
+      "from": "host",
+      "kind": "command",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "Starts streaming a window's frames."
+    },
+    {
+      "type": "window.frame.unsubscribe",
+      "name": "WindowFrameUnsubscribe",
+      "from": "host",
+      "kind": "command",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "Stops streaming a window's frames."
+    },
+    {
+      "type": "window.focus.request",
+      "name": "WindowFocusRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "window.focus.response"
+      ],
+      "summary": "Brings a window to the front in Windows."
+    },
+    {
+      "type": "window.focus.response",
+      "name": "WindowFocusResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Whether the window came to the front."
+    },
+    {
+      "type": "window.close.request",
+      "name": "WindowCloseRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "window.close.response"
+      ],
+      "summary": "Asks a window to close."
+    },
+    {
+      "type": "window.close.response",
+      "name": "WindowCloseResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Whether the close was sent."
+    },
+    {
+      "type": "window.resize.request",
+      "name": "WindowResizeRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "window.resize.response"
+      ],
+      "summary": "Resizes a window."
+    },
+    {
+      "type": "window.resize.response",
+      "name": "WindowResizeResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The window's bounds after the resize."
+    },
+    {
+      "type": "display.resize.request",
+      "name": "DisplayResizeRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "display.resize.response"
+      ],
+      "summary": "Changes the Windows display resolution."
+    },
+    {
+      "type": "display.resize.response",
+      "name": "DisplayResizeResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The display mode after the change."
+    },
+    {
+      "type": "display.scale.request",
+      "name": "DisplayScaleRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "display.scale.response"
+      ],
+      "summary": "Changes or restores the Windows display scale."
+    },
+    {
+      "type": "display.scale.response",
+      "name": "DisplayScaleResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The display scale after the change."
+    },
+    {
+      "type": "system.shutdown.request",
+      "name": "SystemShutdownRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "system.shutdown.response"
+      ],
+      "summary": "Shuts Windows down."
+    },
+    {
+      "type": "frame.capture.strategy.set",
+      "name": "FrameCaptureStrategySet",
+      "from": "host",
+      "kind": "command",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "Chooses how the agent captures window pixels."
+    },
+    {
+      "type": "system.shutdown.response",
+      "name": "SystemShutdownResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Whether Windows began to shut down."
+    },
+    {
+      "type": "window.layout",
+      "name": "WindowLayout",
+      "from": "guest",
+      "kind": "event",
+      "unsolicited": true,
+      "summary": "Every mirrored window's position and stacking order."
+    },
+    {
+      "type": "cursor.shape",
+      "name": "CursorShape",
+      "from": "guest",
+      "kind": "event",
+      "unsolicited": true,
+      "summary": "Which standard pointer Windows shows, so the Mac pointer takes that shape over mirrored windows."
+    },
+    {
+      "type": "window.crop.set",
+      "name": "WindowCropSet",
+      "from": "host",
+      "kind": "command",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "Which windows the virtual display shows, and whether it hides the desktop."
+    },
+    {
+      "type": "window.move.request",
+      "name": "WindowMoveRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "Moves a window."
+    },
+    {
+      "type": "input.mouse",
+      "name": "InputMouse",
+      "from": "host",
+      "kind": "command",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "A mouse button, move, or scroll at a point in a window."
+    },
+    {
+      "type": "input.key",
+      "name": "InputKey",
+      "from": "host",
+      "kind": "command",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "A key press or release."
+    },
+    {
+      "type": "input.text",
+      "name": "InputText",
+      "from": "host",
+      "kind": "command",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "Text typed into a window, including composition."
+    },
+    {
+      "type": "input.ime.set",
+      "name": "InputImeSet",
+      "from": "host",
+      "kind": "command",
+      "replies": [
+        "operation.ack"
+      ],
+      "summary": "Turns the Windows input method on or off."
+    },
+    {
+      "type": "clipboard.text.set",
+      "name": "ClipboardTextSet",
+      "from": "either",
+      "kind": "event",
+      "replies": [
+        "operation.ack"
+      ],
+      "unsolicited": true,
+      "summary": "Clipboard text copied on one side."
+    },
+    {
+      "type": "clipboard.image.set",
+      "name": "ClipboardImageSet",
+      "from": "either",
+      "kind": "event",
+      "replies": [
+        "operation.ack"
+      ],
+      "unsolicited": true,
+      "summary": "A clipboard image copied on one side."
+    },
+    {
+      "type": "clipboard.files.set",
+      "name": "ClipboardFilesSet",
+      "from": "either",
+      "kind": "event",
+      "replies": [
+        "operation.ack"
+      ],
+      "unsolicited": true,
+      "summary": "Clipboard files copied on one side, by path in a shared folder."
+    },
+    {
+      "type": "operation.ack",
+      "name": "OperationAck",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Confirms a command when the agent advertises operationAcks."
+    },
+    {
+      "type": "notification.listener.request",
+      "name": "NotificationListenerRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "notification.listener.response"
+      ],
+      "summary": "Asks Windows for permission to read notifications."
+    },
+    {
+      "type": "notification.listener.response",
+      "name": "NotificationListenerResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The notification listener's access state."
+    },
+    {
+      "type": "notification.received",
+      "name": "NotificationReceived",
+      "from": "guest",
+      "kind": "event",
+      "unsolicited": true,
+      "summary": "A Windows notification to show on the Mac."
+    },
+    {
+      "type": "shared.folder.request",
+      "name": "SharedFolderRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "shared.folder.response"
+      ],
+      "summary": "Prepares the shared folder in Windows."
+    },
+    {
+      "type": "shared.folder.response",
+      "name": "SharedFolderResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The shared folder's state."
+    },
+    {
+      "type": "time.sync.request",
+      "name": "TimeSyncRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "time.sync.response"
+      ],
+      "summary": "Sets the Windows clock from the Mac's."
+    },
+    {
+      "type": "time.sync.repair.request",
+      "name": "TimeSyncRepairRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "time.sync.repair.response"
+      ],
+      "summary": "Repairs Windows time synchronization."
+    },
+    {
+      "type": "time.sync.repair.response",
+      "name": "TimeSyncRepairResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The result of the time sync repair."
+    },
+    {
+      "type": "time.sync.response",
+      "name": "TimeSyncResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The Windows clock after the sync."
+    },
+    {
+      "type": "appearance.set.request",
+      "name": "AppearanceSetRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "appearance.set.response"
+      ],
+      "summary": "Sets Windows light or dark mode and accent color."
+    },
+    {
+      "type": "appearance.set.response",
+      "name": "AppearanceSetResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The appearance after the change."
+    },
+    {
+      "type": "visual.effects.set.request",
+      "name": "VisualEffectsSetRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "visual.effects.set.response"
+      ],
+      "summary": "Turns Windows visual effects down or back."
+    },
+    {
+      "type": "visual.effects.set.response",
+      "name": "VisualEffectsSetResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The visual effects after the change."
+    },
+    {
+      "type": "tools.update.request",
+      "name": "ToolsUpdateRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "tools.update.response"
+      ],
+      "summary": "Installs the Veil Tools update from the tools media."
+    },
+    {
+      "type": "gpu.driver.install.request",
+      "name": "GpuDriverInstallRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "gpu.driver.install.response"
+      ],
+      "summary": "Installs the GPU driver from the tools media."
+    },
+    {
+      "type": "gpu.driver.install.response",
+      "name": "GpuDriverInstallResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Whether the driver install began."
+    },
+    {
+      "type": "tools.update.response",
+      "name": "ToolsUpdateResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Whether the update began."
+    },
+    {
+      "type": "host.folder.mount.request",
+      "name": "HostFolderMountRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "host.folder.mount.response"
+      ],
+      "summary": "Maps a Mac folder shared over WebDAV to a drive letter."
+    },
+    {
+      "type": "host.folder.mount.response",
+      "name": "HostFolderMountResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "The mapped drive."
+    },
+    {
+      "type": "host.folder.unmount.request",
+      "name": "HostFolderUnmountRequest",
+      "from": "host",
+      "kind": "request",
+      "replies": [
+        "host.folder.unmount.response"
+      ],
+      "summary": "Removes a mapped Mac folder."
+    },
+    {
+      "type": "host.folder.unmount.response",
+      "name": "HostFolderUnmountResponse",
+      "from": "guest",
+      "kind": "response",
+      "summary": "Whether the drive was removed."
+    },
+    {
+      "type": "error",
+      "name": "Error",
+      "from": "either",
+      "kind": "response",
+      "summary": "A request or message failed; carries a code and message."
+    }
+  ]
+}

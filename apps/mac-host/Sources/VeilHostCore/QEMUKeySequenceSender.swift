@@ -65,21 +65,46 @@ public protocol QEMUKeySequenceSending: Sendable {
     func send(steps: [QEMUKeySequenceStep]) async throws -> QEMUKeySendRecord
 }
 
+/// Which QEMU monitor a line is for: the JSON QMP socket or the human monitor (HMP).
+public enum QEMUMonitorChannel: Sendable, Equatable {
+    case qmp
+    case hmp
+}
+
+/// Sends lines to a QEMU monitor socket and returns nil when it could not connect, 0 when every line was
+/// answered, and 1 otherwise. Tests replace it; the default talks to the socket directly.
+public typealias QEMUMonitorLineSender = @Sendable (
+    _ channel: QEMUMonitorChannel,
+    _ socketPath: String,
+    _ lines: [String]
+) -> Int32?
+
+public enum QEMUMonitorLines {
+    public static func send(_ channel: QEMUMonitorChannel, socketPath: String, lines: [String]) -> Int32? {
+        switch channel {
+        case .qmp:
+            QMPSocketExchange.sendQMP(socketPath: socketPath, lines: lines)
+        case .hmp:
+            QMPSocketExchange.sendHMP(socketPath: socketPath, lines: lines)
+        }
+    }
+}
+
 public struct QEMUKeySequenceSender: QEMUKeySequenceSending {
     private let launchRecordStore: any QEMULaunchRecordStore
     private let fileExists: @Sendable (String) -> Bool
-    private let processRunner: @Sendable (String, [String]) -> Int32?
+    private let lineSender: QEMUMonitorLineSender
     private let now: @Sendable () -> Date
 
     public init(
         launchRecordStore: any QEMULaunchRecordStore,
         fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
-        processRunner: @escaping @Sendable (String, [String]) -> Int32? = Self.runProcess,
+        lineSender: @escaping QEMUMonitorLineSender = QEMUMonitorLines.send,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.launchRecordStore = launchRecordStore
         self.fileExists = fileExists
-        self.processRunner = processRunner
+        self.lineSender = lineSender
         self.now = now
     }
 
@@ -120,15 +145,7 @@ public struct QEMUKeySequenceSender: QEMUKeySequenceSending {
         monitorSocketPath: String,
         key: String
     ) -> QEMUKeySendResult {
-        let status = processRunner(
-            "/bin/sh",
-            [
-                "-c",
-                "printf '%s\\n' \"$1\" | /usr/bin/nc -w 1 -U \"$0\"",
-                monitorSocketPath,
-                line
-            ]
-        )
+        let status = lineSender(.hmp, monitorSocketPath, [line])
         return QEMUKeySendResult(
             key: key,
             transport: "hmp",
@@ -144,16 +161,7 @@ public struct QEMUKeySequenceSender: QEMUKeySequenceSending {
         qmpSocketPath: String,
         key: String
     ) -> QEMUKeySendResult {
-        let status = processRunner(
-            "/bin/sh",
-            [
-                "-c",
-                "printf '%s\\n%s\\n' \"$1\" \"$2\" | /usr/bin/nc -w 1 -U \"$0\"",
-                qmpSocketPath,
-                QEMUQMPKeyboardCommandBuilder.capabilitiesCommand(),
-                command
-            ]
-        )
+        let status = lineSender(.qmp, qmpSocketPath, [QEMUQMPKeyboardCommandBuilder.capabilitiesCommand(), command])
         return QEMUKeySendResult(
             key: key,
             transport: "qmp",
@@ -162,21 +170,5 @@ public struct QEMUKeySequenceSender: QEMUKeySequenceSending {
             terminationStatus: status,
             didLaunchSender: status != nil
         )
-    }
-
-    public static func runProcess(executablePath: String, arguments: [String]) -> Int32? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
-        process.standardOutput = nil
-        process.standardError = nil
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus
-        } catch {
-            return nil
-        }
     }
 }

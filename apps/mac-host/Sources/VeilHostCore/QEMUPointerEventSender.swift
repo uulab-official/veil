@@ -61,18 +61,18 @@ public protocol QEMUPointerEventSending: Sendable {
 public struct QEMUPointerEventSender: QEMUPointerEventSending {
     private let launchRecordStore: any QEMULaunchRecordStore
     private let fileExists: @Sendable (String) -> Bool
-    private let processRunner: @Sendable (String, [String]) -> Int32?
+    private let lineSender: QEMUMonitorLineSender
     private let now: @Sendable () -> Date
 
     public init(
         launchRecordStore: any QEMULaunchRecordStore,
         fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
-        processRunner: @escaping @Sendable (String, [String]) -> Int32? = QEMUKeySequenceSender.runProcess,
+        lineSender: @escaping QEMUMonitorLineSender = QEMUMonitorLines.send,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.launchRecordStore = launchRecordStore
         self.fileExists = fileExists
-        self.processRunner = processRunner
+        self.lineSender = lineSender
         self.now = now
     }
 
@@ -93,18 +93,7 @@ public struct QEMUPointerEventSender: QEMUPointerEventSending {
             try QEMUQMPPointerCommandBuilder.leftButtonCommand(isDown: true),
             try QEMUQMPPointerCommandBuilder.leftButtonCommand(isDown: false)
         ]
-        let status = processRunner(
-            "/bin/sh",
-            [
-                "-c",
-                "printf '%s\\n%s\\n%s\\n%s\\n' \"$1\" \"$2\" \"$3\" \"$4\" | /usr/bin/nc -w 1 -U \"$0\"",
-                qmpSocketPath,
-                QEMUQMPKeyboardCommandBuilder.capabilitiesCommand(),
-                commands[0],
-                commands[1],
-                commands[2]
-            ]
-        )
+        let status = lineSender(.qmp, qmpSocketPath, [QEMUQMPKeyboardCommandBuilder.capabilitiesCommand()] + commands)
 
         return QEMUPointerTapRecord(
             qmpSocketPath: qmpSocketPath,

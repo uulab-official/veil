@@ -59,6 +59,14 @@ public struct QEMURuntimeRecoveryController: Sendable {
             return .unavailable("QEMU control is unavailable because no QMP socket is recorded.")
         }
 
+        // Held from the status read to the final check, so the disk space guard cannot pause Windows between
+        // this pause and its resume and have that pause undone here.
+        return await QEMUControlGate.shared.withExclusiveControl(socketPath: qmpSocketPath) {
+            await recover(qmpSocketPath: qmpSocketPath)
+        }
+    }
+
+    private func recover(qmpSocketPath: String) async -> QEMURuntimeRecoveryResult {
         let initialStatus: QEMUQMPReply
         do {
             initialStatus = try await qmp.run(

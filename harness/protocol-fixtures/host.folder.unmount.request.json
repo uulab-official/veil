@@ -1,0 +1,6 @@
+{
+  "type": "host.folder.unmount.request",
+  "requestId": "req_host_folder_unmount",
+  "protocolVersion": 1,
+  "driveLetter": "M"
+}

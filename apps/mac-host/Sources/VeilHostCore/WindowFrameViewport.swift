@@ -30,22 +30,43 @@ public struct WindowFrameViewport: Equatable, Sendable {
     public var sourceWidth: Int
     public var sourceHeight: Int
     public var fitsSourceIntoView: Bool
+    /// When set, the source is drawn unscaled at this many points per source pixel, pinned to the view's
+    /// top-left corner, the way a Windows window keeps its content in place while its edge is dragged.
+    public var anchoredPointsPerPixel: Double?
 
     public init(
         viewWidth: Double,
         viewHeight: Double,
         sourceWidth: Int,
         sourceHeight: Int,
-        fitsSourceIntoView: Bool = true
+        fitsSourceIntoView: Bool = true,
+        anchoredPointsPerPixel: Double? = nil
     ) {
         self.viewWidth = viewWidth
         self.viewHeight = viewHeight
         self.sourceWidth = sourceWidth
         self.sourceHeight = sourceHeight
         self.fitsSourceIntoView = fitsSourceIntoView
+        self.anchoredPointsPerPixel = anchoredPointsPerPixel
+    }
+
+    /// The points per source pixel for a frame captured at a Windows DPI scale.
+    public static func pointsPerPixel(forWindowsScale scale: Double) -> Double {
+        scale.isFinite && scale > 0 ? 1 / scale : 1
     }
 
     public var visibleFrame: WindowFrameRect {
+        if let anchoredPointsPerPixel,
+           anchoredPointsPerPixel.isFinite,
+           anchoredPointsPerPixel > 0,
+           sourceWidth > 0,
+           sourceHeight > 0 {
+            let width = Double(sourceWidth) * anchoredPointsPerPixel
+            let height = Double(sourceHeight) * anchoredPointsPerPixel
+            // `y` counts from the bottom, so the top-left anchor sits at the view's top edge.
+            return WindowFrameRect(x: 0, y: viewHeight - height, width: width, height: height)
+        }
+
         guard fitsSourceIntoView,
               viewWidth > 0,
               viewHeight > 0,
@@ -99,6 +120,21 @@ public struct WindowFrameViewport: Equatable, Sendable {
         let x = clamp(Int(normalizedX * Double(sourceWidth)), lower: 0, upper: sourceWidth - 1)
         let y = clamp(Int((1 - normalizedYFromBottom) * Double(sourceHeight)), lower: 0, upper: sourceHeight - 1)
         return WindowFramePoint(x: x, y: y)
+    }
+
+    /// The guest pixel nearest a view position, even one outside the drawn frame.
+    ///
+    /// For a button release or a drag that leaves the window: Windows still has to hear the release, at the
+    /// edge nearest where it happened, or it keeps the button held after the Mac let go.
+    public func clampedGuestPoint(forViewX viewX: Double, viewYFromBottom: Double) -> WindowFramePoint? {
+        let frame = visibleFrame
+        guard frame.width > 0, frame.height > 0, viewX.isFinite, viewYFromBottom.isFinite else {
+            return nil
+        }
+        return guestPoint(
+            forViewX: min(max(viewX, frame.x), frame.x + frame.width),
+            viewYFromBottom: min(max(viewYFromBottom, frame.y), frame.y + frame.height)
+        )
     }
 
     private func clamp(_ value: Int, lower: Int, upper: Int) -> Int {

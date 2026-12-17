@@ -78,10 +78,8 @@ struct QEMUQMPClientTests {
     func correlatesRepliesToCommandOrder() async throws {
         let client = QEMUQMPClient(
             fileExists: { _ in true },
-            processRunner: { _, _ in
-                QEMUProcessOutcome(
-                    terminationStatus: 0,
-                    standardOutput: """
+            exchange: { _, _, _, _ in
+                ("""
                     {"QMP": {"version": {}}}
                     {"return": {}, "id": "veil-qmp-capabilities"}
                     {"return": {"status": "running", "running": true}, "id": "veil-qmp-1"}
@@ -111,7 +109,7 @@ struct QEMUQMPClientTests {
     func failsWhenQEMUAnswersNothing() async {
         let client = QEMUQMPClient(
             fileExists: { _ in true },
-            processRunner: { _, _ in QEMUProcessOutcome(terminationStatus: 1, standardOutput: "") }
+            exchange: { _, _, _, _ in nil }
         )
 
         await #expect(throws: QEMUQMPClientError.transportUnavailable("/tmp/veil.qmp.sock")) {
@@ -123,10 +121,8 @@ struct QEMUQMPClientTests {
     func reportsMissingReplyForUnansweredCommand() async {
         let client = QEMUQMPClient(
             fileExists: { _ in true },
-            processRunner: { _, _ in
-                QEMUProcessOutcome(
-                    terminationStatus: 0,
-                    standardOutput: #"{"return": {}, "id": "veil-qmp-capabilities"}"#
+            exchange: { _, _, _, _ in
+                (#"{"return": {}, "id": "veil-qmp-capabilities"}"#
                 )
             }
         )
@@ -140,10 +136,8 @@ struct QEMUQMPClientTests {
     func surfacesRejectedCommand() async {
         let client = QEMUQMPClient(
             fileExists: { _ in true },
-            processRunner: { _, _ in
-                QEMUProcessOutcome(
-                    terminationStatus: 0,
-                    standardOutput: #"{"error": {"class": "GenericError", "desc": "not supported"}, "id": "veil-qmp-0"}"#
+            exchange: { _, _, _, _ in
+                (#"{"error": {"class": "GenericError", "desc": "not supported"}, "id": "veil-qmp-0"}"#
                 )
             }
         )
@@ -153,11 +147,21 @@ struct QEMUQMPClientTests {
         }
     }
 
-    @Test("never waits forever on an idle QMP socket")
-    func neverWaitsForeverOnIdleSocket() {
-        // `nc -w 0` means "no timeout" on macOS, which would hang the caller.
-        #expect(QEMUQMPClient.transportScript(idleTimeoutSeconds: 0).contains("-w 1"))
-        #expect(QEMUQMPClient.transportScript(idleTimeoutSeconds: 3).contains("-w 3"))
+    @Test("tells the exchange to wait for every command id and the handshake")
+    func waitsForEveryCommandId() async throws {
+        final class Capture: @unchecked Sendable { var ids: Set<String> = [] }
+        let capture = Capture()
+        let client = QEMUQMPClient(
+            fileExists: { _ in true },
+            exchange: { _, _, ids, _ in
+                capture.ids = ids
+                return #"{"return": {}, "id": "veil-qmp-0"}"# + "\n" + #"{"return": {}, "id": "veil-qmp-1"}"#
+            }
+        )
+
+        _ = try await client.execute([.stop, .queryStatus], socketPath: "/tmp/veil.qmp.sock")
+
+        #expect(capture.ids == ["veil-qmp-capabilities", "veil-qmp-0", "veil-qmp-1"])
     }
 }
 
@@ -170,6 +174,12 @@ struct QEMUBootArgumentsFingerprintTests {
         "-smp", "4",
         "-m", "8192M"
     ]
+
+    @Test("a session saved before Windows got a local-time clock still resumes")
+    func ignoresClockBase() {
+        let withClock = Self.baseArguments + ["-rtc", "base=localtime"]
+        #expect(QEMUBootArgumentsFingerprint.value(for: withClock) == QEMUBootArgumentsFingerprint.value(for: Self.baseArguments))
+    }
 
     @Test("ignores per-launch plumbing that legitimately changes on every start")
     func ignoresPerLaunchPlumbing() {
@@ -378,10 +388,11 @@ struct QEMUVMSuspensionControllerTests {
         #expect(executed.prefix(2) == ["stop", "query-status"])
     }
 
-    @Test("keeps the guest paused and reports the terminal state when the save fails")
+    @Test("sets the guest running again and reports the terminal state when the save fails")
     func reportsFailedMemoryStateSave() async {
+        let qmp = FakeQMPControl(migrationStatuses: ["active", "failed"])
         let controller = QEMUVMSuspensionController(
-            qmp: FakeQMPControl(migrationStatuses: ["active", "failed"]),
+            qmp: qmp,
             sleeper: { _ in }
         )
 
@@ -395,12 +406,18 @@ struct QEMUVMSuspensionControllerTests {
                 pollIntervalNanoseconds: 1
             )
         }
+
+        // A paused guest nothing resumes is a frozen Windows, and QEMU is never told to quit.
+        let executed = await qmp.executeNames
+        #expect(executed.suffix(2) == ["migrate_cancel", "cont"])
+        #expect(!executed.contains("quit"))
     }
 
     @Test("times out with the last observed migration state rather than hanging")
     func timesOutWithLastObservedState() async {
+        let qmp = FakeQMPControl(migrationStatuses: ["active", "active", "active"])
         let controller = QEMUVMSuspensionController(
-            qmp: FakeQMPControl(migrationStatuses: ["active", "active", "active"]),
+            qmp: qmp,
             sleeper: { _ in }
         )
 
@@ -414,6 +431,10 @@ struct QEMUVMSuspensionControllerTests {
                 pollIntervalNanoseconds: 1
             )
         }
+
+        // The save is still writing: it is cancelled before the guest runs again.
+        let executed = await qmp.executeNames
+        #expect(executed.suffix(2) == ["migrate_cancel", "cont"])
     }
 
     @Test("refuses to suspend a machine with no QMP control socket")
@@ -448,7 +469,17 @@ struct QEMUVMSuspensionControllerTests {
         try await controller.resumeLoadedMachine(qmpSocketPath: "/tmp/veil.qmp.sock")
 
         let executed = await qmp.executeNames
-        #expect(executed == ["cont"])
+        #expect(executed == ["cont", "query-status"])
+    }
+
+    @Test("keeps the saved session when Windows never reports running after the load")
+    func refusesAnUnconfirmedLoad() async throws {
+        let qmp = FakeQMPControl(statusAfterCont: "inmigrate")
+        let controller = QEMUVMSuspensionController(qmp: qmp, sleeper: { _ in })
+
+        await #expect(throws: VMSuspensionError.memoryStateLoadUnconfirmed(latestStatus: "inmigrate")) {
+            try await controller.resumeLoadedMachine(qmpSocketPath: "/tmp/veil.qmp.sock", runningWaitAttempts: 3)
+        }
     }
 
     @Test("retries the resume handshake while the QMP socket is still appearing")
@@ -463,7 +494,8 @@ struct QEMUVMSuspensionControllerTests {
         )
 
         let executed = await qmp.executeNames
-        #expect(executed.count == 4)
+        #expect(executed.count == 5)
+        #expect(executed.last == "query-status")
     }
 }
 
@@ -673,6 +705,31 @@ struct VMRuntimeModelSessionTests {
         #expect(model.snapshot?.state == .suspended)
         #expect(model.errorMessage?.contains("configuration changed") == true)
         #expect(model.canResume)
+        // Trying again cannot help, so Start has to offer a fresh start.
+        #expect(model.savedSessionCannotResume)
+    }
+
+    @Test("a resume that may work next time does not offer to discard the session")
+    @MainActor
+    func aTransientResumeFailureKeepsTheSession() async {
+        let service = SessionVMRuntimeService(snapshot: .suspendedQEMU, resumeError: VMSuspensionError.qmpUnavailable)
+        let model = VMRuntimeModel(service: service)
+        await model.load()
+
+        await model.resume()
+
+        #expect(model.snapshot?.state == .suspended)
+        #expect(!model.savedSessionCannotResume)
+    }
+
+    @Test("tells sessions that can never resume from failures worth retrying")
+    func classifiesResumeFailures() {
+        #expect(VMSuspensionError.machineConfigurationChanged(expected: "a", actual: "b").savedSessionCannotResume)
+        #expect(VMSuspensionError.machineFingerprintSchemeSuperseded(stored: "fnv1a64:a").savedSessionCannotResume)
+        #expect(VMSuspensionError.suspendedStateFileMissing("/tmp/disk.vmsave").savedSessionCannotResume)
+        #expect(VMSuspensionError.noSuspendedState.savedSessionCannotResume)
+        #expect(!VMSuspensionError.qmpUnavailable.savedSessionCannotResume)
+        #expect(!VMSuspensionError.memoryStateSaveFailed(status: "failed").savedSessionCannotResume)
     }
 
     @Test("reports suspend as unsupported instead of silently stopping the VM")
@@ -883,14 +940,18 @@ private actor FakeQMPControl: QEMUQMPControlling {
     private var monitorTexts: [String]
     private var failuresBeforeSuccess: Int
     private var initialError: QEMUQMPClientError?
+    private let statusAfterCont: String
+    private var continued = false
     private(set) var executeNames: [String] = []
 
     init(
         migrationStatuses: [String] = ["completed"],
         monitorTexts: [String] = [],
         failuresBeforeSuccess: Int = 0,
-        initialError: QEMUQMPClientError? = nil
+        initialError: QEMUQMPClientError? = nil,
+        statusAfterCont: String = "running"
     ) {
+        self.statusAfterCont = statusAfterCont
         self.migrationStatuses = migrationStatuses
         self.monitorTexts = monitorTexts
         self.failuresBeforeSuccess = failuresBeforeSuccess
@@ -921,7 +982,11 @@ private actor FakeQMPControl: QEMUQMPControlling {
                 let status = migrationStatuses.isEmpty ? "active" : migrationStatuses.removeFirst()
                 replies.append(QEMUQMPReply(id: nil, isSuccess: true, statusReturn: status))
             case .queryStatus:
-                replies.append(QEMUQMPReply(id: nil, isSuccess: true, statusReturn: "paused", isRunning: false))
+                let status = continued ? statusAfterCont : "paused"
+                replies.append(QEMUQMPReply(id: nil, isSuccess: true, statusReturn: status, isRunning: status == "running"))
+            case .cont:
+                continued = true
+                replies.append(QEMUQMPReply(id: nil, isSuccess: true))
             case .humanMonitor:
                 let text = monitorTexts.isEmpty ? "" : monitorTexts.removeFirst()
                 replies.append(QEMUQMPReply(id: nil, isSuccess: true, textReturn: text))

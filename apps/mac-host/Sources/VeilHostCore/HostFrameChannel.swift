@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Receives window frames as raw binary on a dedicated connection.
@@ -13,10 +14,23 @@ public struct WindowFrameChannelMessage: Equatable, Sendable {
     public var tile: WindowFrameTile
     /// Size of the full encoded message including its header, which is what actually crossed the wire.
     public var wireByteCount: Int
+    /// The tile's pixels, decoded on the channel's own task so the main thread only composites them. Nil
+    /// when the payload did not decode; `isDecoded` is false when nobody tried.
+    public var decodedImage: CGImage?
+    public var isDecoded: Bool
 
-    public init(tile: WindowFrameTile, wireByteCount: Int) {
+    public init(tile: WindowFrameTile, wireByteCount: Int, decodedImage: CGImage? = nil, isDecoded: Bool = false) {
         self.tile = tile
         self.wireByteCount = wireByteCount
+        self.decodedImage = decodedImage
+        self.isDecoded = isDecoded
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.tile == rhs.tile
+            && lhs.wireByteCount == rhs.wireByteCount
+            && lhs.decodedImage === rhs.decodedImage
+            && lhs.isDecoded == rhs.isDecoded
     }
 }
 
@@ -29,6 +43,7 @@ public protocol HostFrameChannel: Sendable {
 public enum HostFrameChannelError: Error, LocalizedError, Equatable, Sendable {
     case unsupportedEndpoint(String)
     case tooManyMalformedFrames(Int)
+    case bufferOverflow(windowId: String)
 
     public var errorDescription: String? {
         switch self {
@@ -36,6 +51,8 @@ public enum HostFrameChannelError: Error, LocalizedError, Equatable, Sendable {
             "Cannot derive a binary frame channel endpoint from '\(endpoint)'."
         case .tooManyMalformedFrames(let count):
             "The Windows agent sent \(count) consecutive undecodable frames on the binary frame channel."
+        case .bufferOverflow(let windowId):
+            "The binary frame channel could not keep up with updates for \(windowId); the window needs a fresh key frame."
         }
     }
 }
@@ -52,10 +69,17 @@ public struct URLSessionFrameChannel: HostFrameChannel {
 
     private let url: URL
     private let session: URLSession
+    /// Sent with the connection; see `GuestAgentAccessToken`.
+    private let accessToken: @Sendable () -> String?
 
-    public init(url: URL, session: URLSession = .shared) {
+    public init(
+        url: URL,
+        session: URLSession = .shared,
+        accessToken: @escaping @Sendable () -> String? = { GuestAgentAccessToken.current() }
+    ) {
         self.url = url
         self.session = session
+        self.accessToken = accessToken
     }
 
     /// Derives the frame channel endpoint from the agent control endpoint.
@@ -86,16 +110,41 @@ public struct URLSessionFrameChannel: HostFrameChannel {
     /// PNG payload, and display latency grows with it. No malformed data needed; a merely busy guest does it.
     ///
     /// Bounded generously rather than tightly, because frame tiles are **incremental**: dropping one leaves
-    /// its rectangle stale until the next key frame, so the bound has to be far above any legitimate burst.
-    /// Overflow is a last resort against exhaustion, not a routine throttle.
+    /// its rectangle stale until the next key frame. Overflow is therefore treated as a recoverable stream
+    /// fault rather than a routine throttle: the caller receives `bufferOverflow`, resets that window's
+    /// subscription, and lets the guest establish a new key frame.
     public static let frameBufferMessageCount = 256
+
+    /// Enqueues one decoded message and turns a dropped incremental update into a scoped recovery error.
+    /// Kept separate from the URLSession receive loop so the overflow contract is deterministic to test.
+    static func yieldFrameMessage(
+        _ message: WindowFrameChannelMessage,
+        to continuation: AsyncThrowingStream<WindowFrameChannelMessage, any Error>.Continuation
+    ) -> Bool {
+        switch continuation.yield(message) {
+        case .enqueued:
+            return true
+        case .dropped(let dropped):
+            continuation.finish(
+                throwing: HostFrameChannelError.bufferOverflow(windowId: dropped.tile.windowId)
+            )
+            return false
+        case .terminated:
+            return false
+        @unknown default:
+            continuation.finish(
+                throwing: HostFrameChannelError.bufferOverflow(windowId: message.tile.windowId)
+            )
+            return false
+        }
+    }
 
     public func frames() -> AsyncThrowingStream<WindowFrameChannelMessage, any Error> {
         AsyncThrowingStream(
             WindowFrameChannelMessage.self,
             bufferingPolicy: .bufferingNewest(Self.frameBufferMessageCount)
         ) { continuation in
-            let task = session.webSocketTask(with: url)
+            let task = session.webSocketTask(with: GuestAgentAccessToken.request(for: url, token: accessToken()))
             task.resume()
 
             continuation.onTermination = { @Sendable _ in
@@ -115,12 +164,18 @@ public struct URLSessionFrameChannel: HostFrameChannel {
                         }
 
                         do {
-                            continuation.yield(
-                                WindowFrameChannelMessage(
-                                    tile: try VeilFrameChannelCodec.decode(data),
-                                    wireByteCount: data.count
-                                )
+                            let tile = try VeilFrameChannelCodec.decode(data)
+                            // Inflating a key frame of a large window takes milliseconds; done here, it no
+                            // longer holds up input and drawing on the main thread.
+                            let message = WindowFrameChannelMessage(
+                                tile: tile,
+                                wireByteCount: data.count,
+                                decodedImage: WindowFrameCompositor.decodePixels(of: tile),
+                                isDecoded: true
                             )
+                            guard Self.yieldFrameMessage(message, to: continuation) else {
+                                return
+                            }
                             consecutiveMalformedFrames = 0
                         } catch {
                             consecutiveMalformedFrames += 1
