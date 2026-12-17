@@ -305,6 +305,9 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             try? logHandle.close()
             let detail = Self.launchFailureDetail(logURL: logURL)
             VeilLog.runtime.error("QEMU exited right after launch with status \(process.terminationStatus, privacy: .public).")
+            if let refused = Self.refusedHostForward(inLaunchOutput: detail) {
+                throw VMRuntimeError.hostPortBusy(port: Int(refused.port), holder: Self.holder(of: refused))
+            }
             throw VMRuntimeError.qemuExitedAtLaunch(status: process.terminationStatus, detail: detail)
         }
         Self.restrictToOwner([monitorSocketURL, qmpSocketURL, vncSocketURL].compactMap { $0 })
@@ -395,6 +398,49 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             .filter { !$0.isEmpty }
         let joined = lines.suffix(3).joined(separator: " ")
         return joined.count > maximumCharacters ? String(joined.suffix(maximumCharacters)) : joined
+    }
+
+    /// A port forward QEMU could not listen on.
+    struct RefusedHostForward: Equatable {
+        var isTCP: Bool
+        /// As written in the rule; empty when the rule names none.
+        var address: String
+        var port: UInt16
+    }
+
+    /// The forward QEMU gave up on, from its output. QEMU 11 writes
+    /// `Could not set up host forwarding rule 'tcp:127.0.0.1:18444-:18444'` and exits when the host side
+    /// of a `hostfwd` rule cannot be bound, which is what a port in use looks like.
+    static func refusedHostForward(inLaunchOutput text: String) -> RefusedHostForward? {
+        let marker = "Could not set up host forwarding rule '"
+        guard let start = text.range(of: marker, options: .backwards)?.upperBound,
+              let end = text[start...].firstIndex(of: "'") else {
+            return nil
+        }
+        // protocol:host address:host port-guest address:guest port
+        let hostSide = text[start ..< end].split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)[0]
+        let parts = hostSide.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count >= 3, let port = UInt16(parts[parts.count - 1]) else {
+            return nil
+        }
+        let address = parts[1 ..< parts.count - 1].joined(separator: ":")
+        return RefusedHostForward(
+            isTCP: parts[0] == "tcp",
+            address: address.trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+            port: port
+        )
+    }
+
+    /// Who holds the port of a refused forward, when a process of this account does.
+    static func holder(of forward: RefusedHostForward) -> String? {
+        guard forward.isTCP else {
+            return nil
+        }
+        // A rule without an address binds every address; what is in the way of that listens on loopback
+        // too, or on every address.
+        let address = LocalListenerOwner.addressBytes(of: forward.address) ?? [127, 0, 0, 1]
+        let reached = address.allSatisfy { $0 == 0 } ? [127, 0, 0, 1] : address
+        return LocalListenerOwner.holderDescription(port: forward.port, reaching: reached)
     }
 
     /// Removes a saved memory-state stream and its record.
