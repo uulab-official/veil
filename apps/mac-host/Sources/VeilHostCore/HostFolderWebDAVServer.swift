@@ -526,12 +526,13 @@ private final class WebDAVBodySink {
 
     let kind: Kind
     private(set) var data = Data()
-    /// Asked every `storageCheckInterval` bytes of an upload whether the volume is running out.
-    private let storageExhausted: (() -> Bool)?
+    /// Asked every `storageCheckInterval` bytes of an upload whether the volume can still take the bytes
+    /// about to be written.
+    private let storageExhausted: ((Int) -> Bool)?
     private var bytesSinceStorageCheck = 0
     static let storageCheckInterval = 8 * 1024 * 1024
 
-    init(_ kind: Kind, storageExhausted: (() -> Bool)? = nil) {
+    init(_ kind: Kind, storageExhausted: ((Int) -> Bool)? = nil) {
         self.kind = kind
         self.storageExhausted = storageExhausted
     }
@@ -544,11 +545,15 @@ private final class WebDAVBodySink {
         case .discard:
             break
         case .upload(let handle, _, _, _):
-            // A chunked upload states no length, so the space is watched while it arrives.
+            // A chunked upload states no length, and other programs use the disk meanwhile, so the space
+            // is watched while the body arrives. Only the bytes in hand are counted against the floor:
+            // reserving a whole interval ahead refused uploads that ended just above it, after the
+            // length check had accepted them. The cost is that an upload can pass the floor by less
+            // than one interval before it is stopped.
             bytesSinceStorageCheck += chunk.count
             if bytesSinceStorageCheck >= Self.storageCheckInterval {
                 bytesSinceStorageCheck = 0
-                if storageExhausted?() == true {
+                if storageExhausted?(chunk.count) == true {
                     throw WebDAVBodyError.insufficientStorage
                 }
             }
@@ -1213,7 +1218,7 @@ final class WebDAVConnection: @unchecked Sendable {
         let context = self.context
         return .success(WebDAVBodySink(
             .upload(handle: handle, temporary: temporary, destination: target.url, existed: existing != nil),
-            storageExhausted: { context.wouldExhaustStorage(incoming: UInt64(WebDAVBodySink.storageCheckInterval)) }
+            storageExhausted: { context.wouldExhaustStorage(incoming: UInt64($0)) }
         ))
     }
 

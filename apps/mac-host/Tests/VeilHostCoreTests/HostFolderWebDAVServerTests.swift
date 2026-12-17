@@ -450,6 +450,35 @@ struct HostFolderWebDAVServerTests {
         #expect(try fixture.listing().isEmpty)
     }
 
+    @Test("an upload that ends just above the floor is not refused on its way in")
+    func acceptsAnUploadThatEndsJustAboveTheFloor() throws {
+        let mebibyte: Int64 = 1024 * 1024
+        let floor: Int64 = 1 << 30
+        /// Free space as the upload would leave it: 20 MiB over the floor when it starts, and 3 MiB over
+        /// by the time the last check runs.
+        final class Space: @unchecked Sendable {
+            private let lock = NSLock()
+            private var remaining: [Int64]
+            private let last: Int64
+            init(_ values: [Int64]) {
+                remaining = values
+                last = values[values.count - 1]
+            }
+            func next() -> Int64 {
+                lock.withLock { remaining.isEmpty ? last : remaining.removeFirst() }
+            }
+        }
+        let space = Space([floor + 20 * mebibyte, floor + 12 * mebibyte, floor + 3 * mebibyte])
+        let fixture = try Fixture(minimumFreeBytes: floor, freeBytes: { _ in space.next() })
+
+        // 17 MiB crosses two check intervals. The stated length fits: 20 MiB over the floor, 17 used.
+        let body = Data(count: 17 * 1024 * 1024)
+        #expect(try fixture.request("PUT", "/\(Self.token)/near.bin", body: body).status == 201)
+        #expect(try fixture.listing() == ["near.bin"])
+        let attributes = try FileManager.default.attributesOfItem(atPath: fixture.root.appendingPathComponent("near.bin").path)
+        #expect(attributes[.size] as? Int == body.count)
+    }
+
     @Test("a volume whose free space cannot be read does not block uploads")
     func unmeasurableVolumeStillAcceptsUploads() throws {
         let fixture = try Fixture(minimumFreeBytes: 1 << 30, freeBytes: { _ in nil })
