@@ -178,6 +178,9 @@ public sealed record WindowFrameTile(
     bool IsKeyFrame,
     WindowFrameTileRect Rect,
     string EncodedData,
-    // How EncodedData is encoded; see FrameChannelCodec.PngFormat and BgraDeflateFormat.
-    byte PayloadFormat = FrameChannelCodec.PngFormat
+    // How the payload is encoded; see FrameChannelCodec.PngFormat and BgraDeflateFormat.
+    byte PayloadFormat = FrameChannelCodec.PngFormat,
+    // The payload as bytes, for tiles that only ever travel on the binary channel. When set, EncodedData
+    // is empty: turning the bytes into base64 only for the codec to turn them back cost both ways.
+    byte[]? Payload = null
 );

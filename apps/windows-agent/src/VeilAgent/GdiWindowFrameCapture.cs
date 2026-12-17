@@ -15,6 +15,8 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
     /// extra full-window buffer per streamed window, released by ForgetWindow when the stream stops.
     /// </remarks>
     private readonly Dictionary<string, byte[]> previousPixelsByWindowId = new();
+    // The buffer each window's comparison no longer needs, kept for its next capture; see RentPixels.
+    private readonly Dictionary<string, byte[]> sparePixelsByWindowId = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> tileFormatsByWindowId = new();
 
     public void SetTileFormat(string windowId, byte format) => tileFormatsByWindowId[windowId] = format;
@@ -86,7 +88,9 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
                     CaptureInto(bitmap, window, geometry, strategy);
                     diagnostics.Record("capture", step.Elapsed.TotalMilliseconds);
                     step.Restart();
-                    pixels = CopyPixels(bitmap, VisibleRectangle(geometry));
+                    var visibleRectangle = VisibleRectangle(geometry);
+                    pixels = RentPixels(window.WindowId, visibleRectangle.Width * visibleRectangle.Height * 4);
+                    CopyPixels(bitmap, visibleRectangle, pixels);
                     diagnostics.Record("copy", step.Elapsed.TotalMilliseconds);
                     step.Restart();
                     break;
@@ -112,8 +116,9 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
 
             // A PNG key frame's payload is the whole surface, so reuse the full-frame encode instead of
             // encoding the same pixels twice. Deflated tiles come straight from the compared pixel buffer.
+            var deflatedPayload = deflatesTile ? EncodeRegionBgraDeflate(pixels, bounds.Width, changed) : null;
             var tilePayload = deflatesTile
-                ? EncodeRegionBgraDeflate(pixels, bounds.Width, changed)
+                ? string.Empty
                 : isKeyFrame
                     ? fullFrame!.EncodedData
                     : EncodeRegion(bitmap, changed, geometry.InsetX, geometry.InsetY);
@@ -127,7 +132,8 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
                 IsKeyFrame: isKeyFrame,
                 Rect: changed,
                 EncodedData: tilePayload,
-                PayloadFormat: deflatesTile ? FrameChannelCodec.BgraDeflateFormat : FrameChannelCodec.PngFormat
+                PayloadFormat: deflatesTile ? FrameChannelCodec.BgraDeflateFormat : FrameChannelCodec.PngFormat,
+                Payload: deflatedPayload
             );
             diagnostics.Record("encode", step.Elapsed.TotalMilliseconds);
             diagnostics.Record("changedTotal", total.Elapsed.TotalMilliseconds);
@@ -168,13 +174,57 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
             var changed = WindowFrameDiffer.ChangedRegion(previous, pixels, width, height);
             if (changed is null)
             {
+                KeepSpare(windowId, pixels, inUse: previous);
                 return null;
             }
 
             previousPixelsByWindowId[windowId] = pixels;
+            KeepSpare(windowId, previous, inUse: pixels);
             return WindowFrameDiffer.ShouldPromoteToKeyFrame(changed, width, height)
                 ? new WindowFrameTileRect(0, 0, width, height)
                 : changed;
+        }
+    }
+
+    /// <summary>
+    /// A buffer of exactly <paramref name="byteCount"/> bytes for a window's next capture: the one its last
+    /// comparison finished with when the size still matches, otherwise a new one.
+    /// </summary>
+    /// <remarks>
+    /// Every capture used to allocate a buffer the size of the window, 16 MB for a large one, and the
+    /// runtime zeroes it first. That happened on every tick, also for a window that had not changed, so an
+    /// idle window cost hundreds of megabytes a second of clearing and large-object garbage. The contents
+    /// are stale; every caller overwrites all of it before reading.
+    /// </remarks>
+    internal byte[] RentPixels(string windowId, int byteCount)
+    {
+        lock (pixelGate)
+        {
+            if (sparePixelsByWindowId.Remove(windowId, out var spare) && spare.Length == byteCount)
+            {
+                return spare;
+            }
+        }
+
+        return new byte[byteCount];
+    }
+
+    /// <summary>Gives a buffer from <see cref="RentPixels"/> back when the capture made no use of it.</summary>
+    internal void ReturnPixels(string windowId, byte[] pixels)
+    {
+        lock (pixelGate)
+        {
+            previousPixelsByWindowId.TryGetValue(windowId, out var previous);
+            KeepSpare(windowId, pixels, inUse: previous);
+        }
+    }
+
+    /// <summary>Called under <see cref="pixelGate"/>. Never keeps the buffer the comparison still reads.</summary>
+    private void KeepSpare(string windowId, byte[] buffer, byte[]? inUse)
+    {
+        if (!ReferenceEquals(buffer, inUse))
+        {
+            sparePixelsByWindowId[windowId] = buffer;
         }
     }
 
@@ -191,6 +241,7 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
         lock (pixelGate)
         {
             previousPixelsByWindowId.Remove(windowId);
+            sparePixelsByWindowId.Remove(windowId);
         }
 
         duplicationVersionsByWindowId.TryRemove(windowId, out _);
@@ -256,7 +307,7 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
     /// <see cref="FrameChannelCodec.BgraDeflateFormat"/>. Reads the pixel buffer already copied for change
     /// detection, so the bitmap is neither cropped nor re-encoded.
     /// </summary>
-    internal static string EncodeRegionBgraDeflate(byte[] pixels, int surfaceWidth, WindowFrameTileRect rect)
+    internal static byte[] EncodeRegionBgraDeflate(byte[] pixels, int surfaceWidth, WindowFrameTileRect rect)
     {
         using var output = new MemoryStream();
         using (var deflate = new System.IO.Compression.DeflateStream(
@@ -268,7 +319,7 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
                 deflate.Write(pixels, ((rect.Y + row) * surfaceWidth + rect.X) * 4, rowBytes);
             }
         }
-        return Convert.ToBase64String(output.GetBuffer(), 0, (int)output.Length);
+        return output.ToArray();
     }
 
     /// <summary>
@@ -320,7 +371,7 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
                 ? known.Version
                 : -1;
         var allocationTimer = System.Diagnostics.Stopwatch.StartNew();
-        var pixels = new byte[visible.Width * visible.Height * 4];
+        var pixels = RentPixels(window.WindowId, visible.Width * visible.Height * 4);
         FrameCaptureDiagnostics.Shared.Record("duplicationAllocate", allocationTimer.Elapsed.TotalMilliseconds);
         DesktopDuplicationCapture.CopyResult result;
         try
@@ -334,13 +385,21 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
         }
         if (result == DesktopDuplicationCapture.CopyResult.Unavailable)
         {
+            ReturnPixels(window.WindowId, pixels);
             duplicationVersionsByWindowId.TryRemove(window.WindowId, out _);
             return (result, null);
         }
 
         duplicationVersionsByWindowId[window.WindowId] = (visible, knownVersion);
         FrameCaptureDiagnostics.Shared.RecordMethod(FrameCaptureDiagnostics.DuplicationStrategy);
-        return result == DesktopDuplicationCapture.CopyResult.Copied ? (result, pixels) : (result, null);
+        if (result == DesktopDuplicationCapture.CopyResult.Copied)
+        {
+            return (result, pixels);
+        }
+
+        // Unchanged, which is most ticks: the buffer was not written and serves the next capture.
+        ReturnPixels(window.WindowId, pixels);
+        return (result, null);
     }
 
     private static void WritePixels(Bitmap bitmap, Rectangle rectangle, byte[] pixels)
@@ -451,19 +510,19 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
     }
 
     /// <summary>
-    /// Copies the bitmap's raw pixels into a contiguous array for comparison.
+    /// Copies the bitmap's raw pixels into <paramref name="pixels"/>, a contiguous array for comparison that
+    /// holds exactly the rectangle.
     /// </summary>
     /// <remarks>
     /// Copies row by row because the locked stride can exceed <c>width * 4</c>, and comparing padding
     /// bytes would report spurious changes.
     /// </remarks>
-    private static byte[] CopyPixels(Bitmap bitmap, Rectangle rectangle)
+    private static void CopyPixels(Bitmap bitmap, Rectangle rectangle, byte[] pixels)
     {
         var data = bitmap.LockBits(rectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
             var rowBytes = rectangle.Width * 4;
-            var pixels = new byte[rowBytes * rectangle.Height];
             for (var row = 0; row < rectangle.Height; row++)
             {
                 Marshal.Copy(
@@ -473,8 +532,6 @@ public sealed class GdiWindowFrameCapture : IWindowFrameCapture
                     rowBytes
                 );
             }
-
-            return pixels;
         }
         finally
         {
