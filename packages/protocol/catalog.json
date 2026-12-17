@@ -21,6 +21,13 @@
       "summary": "The agent's protocol version, build, session, and capabilities."
     },
     {
+      "type": "auth.proof",
+      "name": "AuthProof",
+      "from": "host",
+      "kind": "command",
+      "summary": "The host's proof that it holds the machine's agent key: the first message on a connection opened with the challenge handshake."
+    },
+    {
       "type": "app.list.request",
       "name": "AppListRequest",
       "from": "host",

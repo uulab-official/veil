@@ -10,6 +10,8 @@ public static class MessageTypes
     public const string AgentHealthRequest = "agent.health.request";
     /// <summary>The agent's protocol version, build, session, and capabilities.</summary>
     public const string AgentHealthResponse = "agent.health.response";
+    /// <summary>The host's proof that it holds the machine's agent key: the first message on a connection opened with the challenge handshake.</summary>
+    public const string AuthProof = "auth.proof";
     /// <summary>Asks for the Windows apps the host may launch.</summary>
     public const string AppListRequest = "app.list.request";
     /// <summary>The launchable Windows apps.</summary>
@@ -141,6 +143,7 @@ public static class MessageTypes
     [
         AgentHealthRequest,
         AgentHealthResponse,
+        AuthProof,
         AppListRequest,
         AppListResponse,
         AppLaunchRequest,
