@@ -2240,9 +2240,10 @@ loopback at `10.0.2.2` and Windows ships a WebDAV client (the WebClient service)
   other volumes, and `/Users/Shared` are served. A refused folder saved by an earlier Veil is not served
   either, and its drive is unmounted.
 - An upload (`PUT`) is refused with 507 when it would leave the Mac's volume with less than 2 GiB free:
-  before any of it is read when `Content-Length` says so, and during a chunked upload at every 8 MiB. The
-  part already written is removed before the reply. Windows has no quota of its own on the share, and a
-  full startup disk pauses Windows itself.
+  before any of it is read when `Content-Length` says so, and at every 8 MiB while any body arrives, when
+  the bytes in hand no longer fit above the floor. An upload without a stated length can therefore pass
+  the floor by less than 8 MiB before it is stopped. The part already written is removed before the
+  reply. Windows has no quota of its own on the share, and a full startup disk pauses Windows itself.
 
 Host request:
 
