@@ -845,11 +845,54 @@ until Windows is restarted; with one token for good that could not happen.
 
 Still open:
 
-- Until the agent of a boot has proved the key once, a peer that does not take up the challenge is treated
-  as an older agent. A boot whose agent never connected leaves that open while Windows is off.
+- ~~Until the agent of a boot has proved the key once, a peer that does not take up the challenge is treated
+  as an older agent. A boot whose agent never connected leaves that open while Windows is off.~~ Closed for
+  other accounts the same day; see below.
 - A snapshot's secrets are found by the disk's path and the snapshot's name. A disk file that is moved
   leaves its snapshots without them, and Windows loaded from one must then be restarted to be reached.
 - The connection is authenticated, not encrypted, and a proof is not bound to the bytes that follow it.
   Both would need the channel itself to be keyed (TLS with a pre-shared key, or a Unix socket).
+- `HostDashboardModel` size, Core Animation uploading each presented image in full, and the IME candidate
+  window position.
+
+## Older agents only on this account's port, 2026-12-17
+
+- Until the agent of a boot had proved the key, whatever answered on 127.0.0.1:18444 without the challenge
+  was used as an older agent, and one that answered `401` was sent the token. While Windows was off,
+  another account could hold that port and be that peer. The host now takes either path only when a
+  process of its own account listens on the port (`LocalListenerOwner`; docs/protocol.md § Who may
+  connect). A Windows from before the challenge, which has no key at all, gets the same rule: on a port the
+  account does not hold, the host asks without the token and refuses an answer.
+- A Windows that could not start because a forwarded port was taken failed with QEMU's own line. The error
+  now names the port, and the process that holds it when it is this account's
+  (`VMRuntimeError.hostPortBusy`).
+
+Checked:
+
+- QEMU 11.1.3, headless, with `hostfwd=tcp:127.0.0.1:28444-:18444`: the lookup found that QEMU and nothing
+  else, in 14 ms, and nothing once it had exited.
+- The same QEMU with the port taken wrote
+  `Could not set up host forwarding rule 'tcp:127.0.0.1:28445-:18444'` and exited with status 1 after
+  0.08 s.
+- `NWListener` and plain sockets of the test process on 127.0.0.1, ::1, 0.0.0.0 and `::`.
+
+Not checked: a listener of a second Mac account. That the lookup does not find one follows from
+`proc_pidfdinfo` refusing other accounts' processes; no second account was used to try it. Not checked in
+the running app or with a Windows guest.
+
+Hibernation, left open in the section above: the QEMU Veil runs holds no `_S4` name at all (`strings -n 3`
+on Homebrew's and on the bundled `qemu-system-aarch64` 11.1.3 finds none of `_S3`, `_S4`, `_S5`; the x86
+binary holds all three), so the tables it gives Windows describe no S4 state. Whether Windows then offers
+hibernation is what `powercfg /a` in the guest shows
+([powercfg options](https://learn.microsoft.com/windows-hardware/design/device-experiences/powercfg-command-line-options));
+that has not been run.
+
+Still open:
+
+- A snapshot's secrets are found by the disk's path and the snapshot's name; a moved disk file leaves its
+  snapshots without them.
+- The connection is authenticated, not encrypted, and a proof is not bound to the bytes that follow it.
+- The folder Windows shares is mounted by the user in Finder through `smb://127.0.0.1:18445`, and nothing
+  tells Finder whose listener that is.
 - `HostDashboardModel` size, Core Animation uploading each presented image in full, and the IME candidate
   window position.
