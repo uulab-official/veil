@@ -251,6 +251,22 @@ struct HostDashboardModelTests {
         #expect(model.agentDiagnostic?.status == .unavailable)
     }
 
+    @Test("says what to do when what answered on the agent port was refused")
+    @MainActor
+    func loadKeepsTheStepsForARefusedConnection() async throws {
+        let service = FakeDashboardService()
+        service.error = GuestAgentAccessError.agentProofInvalid
+        let model = HostDashboardModel(service: service)
+
+        await model.load()
+
+        #expect(model.phase == .failed)
+        #expect(model.errorMessage == GuestAgentAccessError.agentProofInvalid.errorDescription)
+        #expect(model.agentDiagnostic?.status == .unavailable)
+        #expect(model.agentDiagnostic?.nextActions.first?.hasPrefix("Restart Windows from Veil.") == true)
+        #expect(model.agentDiagnostic?.nextActions.contains { $0.contains(".cmd") } == false)
+    }
+
     @Test("reloads overview after waiting for a live agent connection")
     @MainActor
     func waitForLiveAgentConnectionReloadsOverviewAfterConnection() async throws {
