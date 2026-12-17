@@ -889,10 +889,52 @@ that has not been run.
 
 Still open:
 
-- A snapshot's secrets are found by the disk's path and the snapshot's name; a moved disk file leaves its
-  snapshots without them.
+- ~~A snapshot's secrets are found by the disk's path and the snapshot's name; a moved disk file leaves its
+  snapshots without them.~~ Closed for a move within a volume the same day; see below.
 - The connection is authenticated, not encrypted, and a proof is not bound to the bytes that follow it.
 - The folder Windows shares is mounted by the user in Finder through `smb://127.0.0.1:18445`, and nothing
   tells Finder whose listener that is.
 - `HostDashboardModel` size, Core Animation uploading each presented image in full, and the IME candidate
   window position.
+
+## Refused connections explained, and snapshot secrets that follow the disk file, 2026-12-17
+
+- A connection Veil refused (`agentPortNotOwn`, `agentProofInvalid`, `agentStoppedProving`) was reported
+  with the steps for a Windows that cannot be reached: install the agent in Windows, repair its firewall
+  rule, check the port forward. Those send the user into Windows, and what answered may not be that
+  Windows. The diagnostic now carries steps for each refusal (`AgentConnectionDiagnostic.refused`): start
+  Windows from Veil in this account, or restart it from Veil, and for `localhost` in `VEIL_AGENT_URL`,
+  write `127.0.0.1`. It does not open the port again to probe it, since the port answered.
+- A snapshot's agent secrets were kept under the disk's path, so renaming or moving the disk file left a
+  loaded snapshot's agent out of reach until Windows restarted. They are now kept under the disk file as
+  well (volume UUID and file number) and looked up there first. The path still finds them after the file
+  is put back at its place from a copy, which is a different file.
+- `VMPortForwardRuleValidator` said the agent's channel is unauthenticated. Its comment now says what is
+  true since the key challenge; the rule it explains is unchanged.
+
+Checked: the new snapshot tests fail on the code before the change (the moved file is not found), and
+pass with it; a file moved within the temporary volume, a file replaced by a copy of itself, and another
+disk put where the first one was.
+
+Not checked in the running app: the launcher still shows a refused connection under the same headline as
+an unreachable one, with these steps below it.
+
+Still open:
+
+- A disk copied to another volume and opened from there is a different file at a different place, so its
+  snapshots' secrets are not found. What is kept under the place a disk left stays until a snapshot of the
+  same name is saved there.
+- The agent's host port is fixed (18444). A second Mac account cannot run Windows while the first does:
+  its start fails with `hostPortBusy`. Choosing a free port for each start needs every reader of the agent
+  address (about twenty places, the app's transport among them) to take it from the running Windows.
+- A wait for the agent keeps asking for its whole time after a refusal, although only a restart changes
+  the answer. Ending it early is not safe while a snapshot is being loaded, when a refusal can be brief.
+- The connection is authenticated, not encrypted. On 127.0.0.1 only root reads what passes, so this is
+  left as it is unless the agent is ever reached over a network.
+- The folder Windows shares is mounted by the user in Finder through `smb://127.0.0.1:18445`. The steps
+  Veil gives say to mount only while Windows runs with the forward in its plan, but the address is also
+  shown in the plan checks and by `shared-folder-status`, and a mount made while Windows is off goes to
+  whoever listens there. Veil does not mount it itself, so it has no place to look at the listener first.
+- `HostDashboardModel` size, Core Animation uploading each presented image in full, the IME candidate
+  window position, and the first-run copy that names "Prepare Review Evidence", which is now a developer
+  menu item.
