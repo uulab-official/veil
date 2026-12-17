@@ -31,10 +31,36 @@ public final class HostFolderWebDAVServer: @unchecked Sendable {
     private var connections: [ObjectIdentifier: WebDAVConnection] = [:]
     private let listenerQueue = DispatchQueue(label: "veil.webdav.listener")
 
-    public init(root: URL, token: String, readOnly: Bool = false) {
+    /// How much of the Mac's disk an upload must leave free. Windows writes to the share with no limit of
+    /// its own, and a full startup disk stops the Mac and pauses Windows itself.
+    public static let defaultMinimumFreeBytes: Int64 = 2 * 1024 * 1024 * 1024
+
+    private let minimumFreeBytes: Int64
+    private let freeBytes: @Sendable (String) -> Int64?
+
+    public convenience init(root: URL, token: String, readOnly: Bool = false) {
+        self.init(
+            root: root,
+            token: token,
+            readOnly: readOnly,
+            minimumFreeBytes: Self.defaultMinimumFreeBytes,
+            freeBytes: WebDAVPaths.freeBytes
+        )
+    }
+
+    /// `freeBytes` reports the space left on the volume holding a path, nil when it cannot tell.
+    init(
+        root: URL,
+        token: String,
+        readOnly: Bool = false,
+        minimumFreeBytes: Int64,
+        freeBytes: @escaping @Sendable (String) -> Int64?
+    ) {
         self.root = root
         self.token = token
         self.readOnly = readOnly
+        self.minimumFreeBytes = minimumFreeBytes
+        self.freeBytes = freeBytes
     }
 
     deinit {
@@ -75,7 +101,14 @@ public final class HostFolderWebDAVServer: @unchecked Sendable {
             throw StartError.listenerFailed(String(describing: error))
         }
 
-        let context = WebDAVContext(rootURL: root, rootReal: rootReal, token: token, readOnly: readOnly)
+        let context = WebDAVContext(
+            rootURL: root,
+            rootReal: rootReal,
+            token: token,
+            readOnly: readOnly,
+            minimumFreeBytes: minimumFreeBytes,
+            freeBytes: freeBytes
+        )
         let outcome = WebDAVStartOutcome()
         newListener.stateUpdateHandler = { state in
             switch state {
@@ -171,6 +204,17 @@ struct WebDAVContext: Sendable {
     let rootReal: String
     let token: String
     let readOnly: Bool
+    var minimumFreeBytes: Int64 = 0
+    var freeBytes: @Sendable (String) -> Int64? = { _ in nil }
+
+    /// Whether writing `incoming` more bytes under the shared folder would leave less than the floor free.
+    /// A volume that cannot be measured is not refused.
+    func wouldExhaustStorage(incoming: UInt64) -> Bool {
+        guard minimumFreeBytes > 0, let free = freeBytes(rootReal) else {
+            return false
+        }
+        return free - Int64(clamping: incoming) < minimumFreeBytes
+    }
 }
 
 // MARK: - Paths
@@ -215,6 +259,15 @@ enum WebDAVPaths {
             difference |= a ^ b
         }
         return difference == 0
+    }
+
+    /// Bytes an unprivileged process can still write on the volume holding `path`.
+    static func freeBytes(_ path: String) -> Int64? {
+        var status = statfs()
+        guard statfs(path, &status) == 0 else {
+            return nil
+        }
+        return Int64(clamping: UInt64(status.f_bavail) * UInt64(status.f_bsize))
     }
 
     static func realPath(_ path: String) -> String? {
@@ -460,6 +513,7 @@ private enum WebDAVBodyError: Error {
     case tooLarge
     case malformed
     case writeFailed
+    case insufficientStorage
 }
 
 /// Where a request body goes while it arrives.
@@ -472,9 +526,14 @@ private final class WebDAVBodySink {
 
     let kind: Kind
     private(set) var data = Data()
+    /// Asked every `storageCheckInterval` bytes of an upload whether the volume is running out.
+    private let storageExhausted: (() -> Bool)?
+    private var bytesSinceStorageCheck = 0
+    static let storageCheckInterval = 8 * 1024 * 1024
 
-    init(_ kind: Kind) {
+    init(_ kind: Kind, storageExhausted: (() -> Bool)? = nil) {
         self.kind = kind
+        self.storageExhausted = storageExhausted
     }
 
     func write(_ chunk: Data) throws {
@@ -485,6 +544,14 @@ private final class WebDAVBodySink {
         case .discard:
             break
         case .upload(let handle, _, _, _):
+            // A chunked upload states no length, so the space is watched while it arrives.
+            bytesSinceStorageCheck += chunk.count
+            if bytesSinceStorageCheck >= Self.storageCheckInterval {
+                bytesSinceStorageCheck = 0
+                if storageExhausted?() == true {
+                    throw WebDAVBodyError.insufficientStorage
+                }
+            }
             do {
                 try handle.write(contentsOf: chunk)
             } catch {
@@ -742,12 +809,22 @@ final class WebDAVConnection: @unchecked Sendable {
                 }
             }
         } catch WebDAVBodyError.tooLarge {
+            abandonBody()
             sendAndClose(WebDAVResponse(status: 413))
-        } catch WebDAVBodyError.writeFailed {
+        } catch WebDAVBodyError.writeFailed, WebDAVBodyError.insufficientStorage {
+            abandonBody()
             sendAndClose(WebDAVResponse(status: 507))
         } catch {
+            abandonBody()
             sendAndClose(WebDAVResponse(status: 400))
         }
+    }
+
+    /// Drops what a failed body had written, now rather than when the connection closes: an upload refused
+    /// for lack of space should give its space back before the reply is even sent.
+    private func abandonBody() {
+        sink?.abandon()
+        sink = nil
     }
 
     private func takeLine() -> String? {
@@ -1116,6 +1193,12 @@ final class WebDAVConnection: @unchecked Sendable {
         if existing?.isDirectory == true { return .failure(WebDAVStatusError(status: 405)) }
         let parent = target.url.deletingLastPathComponent()
         guard WebDAVPaths.info(parent.path)?.isDirectory == true else { return .failure(WebDAVStatusError(status: 409)) }
+        // Refused before a byte is taken when the stated length alone would use up the Mac's disk.
+        var declaredLength: UInt64 = 0
+        if case .length(let length) = bodyState { declaredLength = length }
+        guard !context.wouldExhaustStorage(incoming: declaredLength) else {
+            return .failure(WebDAVStatusError(status: 507))
+        }
 
         // Written beside the destination and renamed into place, so the Mac never sees a half-written file under
         // the real name and an interrupted upload leaves the previous version intact.
@@ -1127,7 +1210,11 @@ final class WebDAVConnection: @unchecked Sendable {
         ) else {
             return .failure(WebDAVStatusError(status: 403))
         }
-        return .success(WebDAVBodySink(.upload(handle: handle, temporary: temporary, destination: target.url, existed: existing != nil)))
+        let context = self.context
+        return .success(WebDAVBodySink(
+            .upload(handle: handle, temporary: temporary, destination: target.url, existed: existing != nil),
+            storageExhausted: { context.wouldExhaustStorage(incoming: UInt64(WebDAVBodySink.storageCheckInterval)) }
+        ))
     }
 
     private func commitUpload(_ body: WebDAVBodySink) -> WebDAVResponse {

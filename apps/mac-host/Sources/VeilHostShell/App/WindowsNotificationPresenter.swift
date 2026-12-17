@@ -17,6 +17,9 @@ struct WindowsNotificationPresentationRequest: Equatable {
     var body: String
     var threadIdentifier: String
     var userInfo: [String: String]
+    /// The line under the title. Notifications that come from Windows always carry one that begins with
+    /// "Windows"; Veil's own notices have none.
+    var subtitle: String?
 }
 
 enum WindowsNotificationPresentationResult: Equatable {
@@ -81,23 +84,24 @@ struct WindowsNotificationPresenter: Sendable {
     static func presentationRequest(
         for notification: WindowsNotificationReceivedEvent
     ) -> WindowsNotificationPresentationRequest? {
-        let title = notification.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = singleLine(notification.title, limit: maximumTitleLength)
         guard !notification.notificationId.isEmpty, !title.isEmpty else {
             return nil
         }
 
-        let appName = notification.appName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = notification.body?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let bodyText: String
-        if let body, !body.isEmpty, let appName, !appName.isEmpty {
-            bodyText = "\(appName): \(body)"
-        } else if let body, !body.isEmpty {
-            bodyText = body
-        } else if let appName, !appName.isEmpty {
-            bodyText = appName
+        // Everything here is whatever a Windows program chose to say, title included. The subtitle is the
+        // one line Veil writes, so a notification that claims to be from macOS or from Veil still reads as
+        // coming from Windows.
+        let appName = notification.appName.map { singleLine($0, limit: maximumAppNameLength) }
+        let subtitle: String
+        if let appName, !appName.isEmpty {
+            subtitle = "Windows · \(appName)"
         } else {
-            bodyText = "Windows notification"
+            subtitle = "Windows"
         }
+        let bodyText = String(
+            (notification.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(maximumBodyLength)
+        )
 
         var userInfo = [
             "notificationId": notification.notificationId,
@@ -118,8 +122,25 @@ struct WindowsNotificationPresenter: Sendable {
             title: title,
             body: bodyText,
             threadIdentifier: notification.appId ?? "windows-notifications",
-            userInfo: userInfo
+            userInfo: userInfo,
+            subtitle: subtitle
         )
+    }
+
+    static let maximumTitleLength = 120
+    static let maximumAppNameLength = 60
+    static let maximumBodyLength = 600
+
+    /// One trimmed line of at most `limit` characters: line breaks and control characters in a title could
+    /// push Veil's own subtitle out of sight or imitate a second notification.
+    static func singleLine(_ text: String, limit: Int) -> String {
+        let scalars = text.unicodeScalars.map { scalar -> Character in
+            CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
+                ? " "
+                : Character(scalar)
+        }
+        let collapsed = String(scalars).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        return String(collapsed.prefix(limit))
     }
 }
 
@@ -143,6 +164,9 @@ struct MacUserNotificationCenter: WindowsNotificationCenterClient {
     func add(_ request: WindowsNotificationPresentationRequest) async throws {
         let content = UNMutableNotificationContent()
         content.title = request.title
+        if let subtitle = request.subtitle {
+            content.subtitle = subtitle
+        }
         content.body = request.body
         content.threadIdentifier = request.threadIdentifier
         content.userInfo = request.userInfo

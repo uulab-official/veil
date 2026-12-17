@@ -13,11 +13,40 @@ struct WindowsNotificationPresenterTests {
 
         #expect(request.identifier == "veil.windows.toast:winapp_notepad:0001")
         #expect(request.title == "Notepad")
-        #expect(request.body == "Notepad: Autosaved Notes.txt")
+        #expect(request.subtitle == "Windows · Notepad")
+        #expect(request.body == "Autosaved Notes.txt")
         #expect(request.threadIdentifier == "winapp_notepad")
         #expect(request.userInfo["notificationId"] == "toast:winapp_notepad:0001")
         #expect(request.userInfo["appId"] == "winapp_notepad")
         #expect(request.userInfo["sourceAumid"] == "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")
+    }
+
+    @Test("a Windows notification always says it is from Windows, whatever it claims")
+    func marksEveryWindowsNotificationAsFromWindows() throws {
+        let spoof = WindowsNotificationReceivedEvent(
+            notificationId: "toast:spoof",
+            appName: "  macOS\nSystem Settings  ",
+            title: "Software Update\n\nmacOS\u{0007} needs your password",
+            body: "  Enter it now.  ",
+            receivedAt: "2026-07-10T12:15:00Z"
+        )
+        let request = try #require(WindowsNotificationPresenter.presentationRequest(for: spoof))
+
+        // One line each, so the title cannot push the subtitle away or look like a second notification.
+        #expect(request.title == "Software Update macOS needs your password")
+        #expect(request.subtitle == "Windows · macOS System Settings")
+        #expect(request.body == "Enter it now.")
+
+        let anonymous = WindowsNotificationReceivedEvent(
+            notificationId: "toast:anonymous",
+            title: String(repeating: "A", count: 500),
+            body: String(repeating: "B", count: 5_000),
+            receivedAt: "2026-07-10T12:15:00Z"
+        )
+        let trimmed = try #require(WindowsNotificationPresenter.presentationRequest(for: anonymous))
+        #expect(trimmed.subtitle == "Windows")
+        #expect(trimmed.title.count == WindowsNotificationPresenter.maximumTitleLength)
+        #expect(trimmed.body.count == WindowsNotificationPresenter.maximumBodyLength)
     }
 
     @Test("requests permission once before scheduling first Windows notification")
