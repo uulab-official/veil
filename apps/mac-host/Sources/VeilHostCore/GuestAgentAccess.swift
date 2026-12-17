@@ -19,9 +19,14 @@ public enum GuestAgentAccessError: Error, Equatable, LocalizedError, Sendable {
     case agentProofInvalid
     /// An agent that has proved the key since this Windows started no longer takes up the challenge.
     case agentStoppedProving
+    /// What answers on the agent's port could only be reached as an agent from before the challenge, and
+    /// this Mac account does not hold that port (`LocalListenerOwner`).
+    case agentPortNotOwn
 
     public var errorDescription: String? {
         switch self {
+        case .agentPortNotOwn:
+            "What answers on the Windows agent's port was not started by this Mac account, so Veil did not connect to it."
         case .agentProofInvalid:
             "What answered on the Windows agent's port could not prove it is the Windows that Veil started. Restart Windows from Veil."
         case .agentStoppedProving:
@@ -212,15 +217,20 @@ public struct GuestAgentAccessSource: Sendable {
     /// See `GuestAgentAccessStore.agentHasProven`.
     public var agentHasProven: @Sendable (Data) -> Bool
     public var recordAgentProved: @Sendable (Data) -> Void
+    /// Whether this Mac account holds the port a URL names; see `LocalListenerOwner`. Asked before a peer
+    /// that proved nothing is given the token or used.
+    public var accountHoldsPort: @Sendable (URL) -> Bool
 
     public init(
         current: @escaping @Sendable () -> GuestAgentAccess?,
         agentHasProven: @escaping @Sendable (Data) -> Bool,
-        recordAgentProved: @escaping @Sendable (Data) -> Void
+        recordAgentProved: @escaping @Sendable (Data) -> Void,
+        accountHoldsPort: @escaping @Sendable (URL) -> Bool = LocalListenerOwner.thisAccountHolds
     ) {
         self.current = current
         self.agentHasProven = agentHasProven
         self.recordAgentProved = recordAgentProved
+        self.accountHoldsPort = accountHoldsPort
     }
 
     /// The secrets Veil keeps on disk for the Windows it started.
@@ -237,12 +247,16 @@ public struct GuestAgentAccessSource: Sendable {
     }
 
     /// Fixed secrets, with what the agent proved kept in memory.
-    public static func fixed(_ access: GuestAgentAccess?) -> GuestAgentAccessSource {
+    public static func fixed(
+        _ access: GuestAgentAccess?,
+        accountHoldsPort: @escaping @Sendable (URL) -> Bool = LocalListenerOwner.thisAccountHolds
+    ) -> GuestAgentAccessSource {
         let proven = ProvenKeys()
         return GuestAgentAccessSource(
             current: { access },
             agentHasProven: { proven.contains($0) },
-            recordAgentProved: { proven.insert($0) }
+            recordAgentProved: { proven.insert($0) },
+            accountHoldsPort: accountHoldsPort
         )
     }
 }
