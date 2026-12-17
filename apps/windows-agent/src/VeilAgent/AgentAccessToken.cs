@@ -17,6 +17,9 @@ namespace Veil.Agent;
 ///
 /// A machine started without the token, by an older Veil or before Windows restarted, has none, and the
 /// agent then accepts connections as before.
+///
+/// The token is what a host that predates the challenge handshake presents. A machine that also carries an
+/// agent key takes only that handshake and ignores the token; see <see cref="AgentChallenge"/>.
 /// </remarks>
 public static class AgentAccessToken
 {
@@ -26,10 +29,19 @@ public static class AgentAccessToken
     private const byte OemStringsType = 11;
     private const byte EndOfTableType = 127;
 
-    private static readonly Lazy<string?> Machine = new(ReadFromFirmware);
+    private static readonly Lazy<IReadOnlyList<string>> MachineOemStrings = new(ReadOemStringsFromFirmware);
+    private static readonly Lazy<string?> Machine = new(() => FromOemStrings(MachineOemStrings.Value));
+    private static readonly Lazy<byte[]?> MachineKey =
+        new(() => AgentChallenge.KeyFromOemStrings(MachineOemStrings.Value));
 
     /// <summary>The token this machine was started with, or null when it carries none.</summary>
     public static string? Expected => Machine.Value;
+
+    /// <summary>
+    /// The agent key this machine was started with, or null when it carries none; see
+    /// <see cref="AgentChallenge"/>. A machine that has one accepts only the challenge handshake.
+    /// </summary>
+    public static byte[]? ExpectedKey => MachineKey.Value;
 
     /// <summary>
     /// Whether the handshake may proceed: always when no token is expected, otherwise only with the same token.
@@ -121,30 +133,30 @@ public static class AgentAccessToken
         return strings;
     }
 
-    private static string? ReadFromFirmware()
+    private static IReadOnlyList<string> ReadOemStringsFromFirmware()
     {
         if (!OperatingSystem.IsWindows())
         {
-            return null;
+            return [];
         }
         try
         {
             var size = GetSystemFirmwareTable(RawSmbiosProvider, 0, null, 0);
             if (size <= RawSmbiosHeaderLength)
             {
-                return null;
+                return [];
             }
             var buffer = new byte[size];
             if (GetSystemFirmwareTable(RawSmbiosProvider, 0, buffer, size) != size)
             {
-                return null;
+                return [];
             }
             var tableLength = (int)Math.Min(BitConverter.ToUInt32(buffer, 4), (uint)(size - RawSmbiosHeaderLength));
-            return FromOemStrings(OemStrings(buffer.AsSpan(RawSmbiosHeaderLength, tableLength)));
+            return OemStrings(buffer.AsSpan(RawSmbiosHeaderLength, tableLength));
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
-            return null;
+            return [];
         }
     }
 
