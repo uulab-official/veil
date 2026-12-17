@@ -15,8 +15,39 @@ Who may connect:
 
 - QEMU forwards the agent's port to `127.0.0.1` on the Mac, where a page open in any web browser can try to open a WebSocket to it.
 - The agent answers a handshake that carries an `Origin` header with `403 Forbidden`. A browser sends that header with every WebSocket handshake and a page cannot remove it ([RFC 6455, section 10.2](https://www.rfc-editor.org/rfc/rfc6455#section-10.2)). A host must not send one; `URLSessionWebSocketTask` and Node's `WebSocket` do not.
-- When the virtual machine carries an agent token, the agent answers a handshake without it with `401 Unauthorized`. The host keeps one random token per Mac user in `~/Library/Application Support/Veil/Agent Access/agent-token.smbios` (folder 0700, file 0600), which holds the SMBIOS OEM string `org.uulab.veil.agent-token=<64 hex digits>`. QEMU reads that file on a cold boot through `-smbios type=11,path=<file>`, so the token never appears in its arguments, and the host sends the token in the `X-Veil-Agent-Token` header of every handshake, control and frame channel alike. The agent reads the OEM strings once through `GetSystemFirmwareTable('RSMB')` and compares in constant time. A machine started without the string, by an older host or before Windows restarted, has no token, and the agent then accepts handshakes as before. A resumed session keeps the tables Windows booted with.
-- With the token, another user account on the Mac cannot connect. A program run by the same Mac user can read the token file, as it can read everything else of that user's.
+- A Windows that Veil starts carries two secrets, new for every cold boot, as SMBIOS OEM strings: an agent key, `org.uulab.veil.agent-key=<64 hex digits>`, and an agent token, `org.uulab.veil.agent-token=<64 hex digits>`. QEMU reads each from a file through `-smbios type=11,path=<file>`, so neither appears in its arguments, and the agent reads the OEM strings once through `GetSystemFirmwareTable('RSMB')`. The host keeps them in `~/Library/Application Support/Veil/Agent Access` (folder 0700, files 0600). They become the ones connections use only once the QEMU that was given them is running, so a start that fails leaves the secrets of a suspended session in place; a resumed session keeps the tables Windows booted with.
+- A machine that carries the key accepts only the challenge handshake below, in which neither side sends the key: each proves it holds it. The host learns that what answered is the Windows it started, and the agent that the caller is that host. The control and frame channels use it alike.
+- The token is for an agent from before the challenge. Such an agent answers a handshake without the token in `X-Veil-Agent-Token` with `401 Unauthorized`, and one older still checks nothing. The host presents the token only to a peer that turned the challenge down with `401`, and uses a connection whose answer did not take the challenge up as it is. It does either only until the agent of this boot has completed the challenge once; after that a peer that does not prove the key is refused, and the token is not sent. An agent that knows the key ignores the token, so a token learned this way opens nothing on it.
+- A machine started by a host from before the challenge has only a token, and one started by a host from before the token has neither; the agent then checks the token, or nothing, as before.
+- With the key, another user account on the Mac can neither connect to the agent nor stand in for it on the forwarded port while Windows is off or suspended. A program run by the same Mac user can read the files, as it can read everything else of that user's. The connection is not encrypted; it does not leave the Mac.
+
+### Agent key challenge
+
+1. The host's upgrade request carries `X-Veil-Agent-Auth: challenge-v1` and `X-Veil-Host-Nonce`, 32 random bytes as 64 hex digits.
+2. An agent with a key answers `101` with `X-Veil-Agent-Auth: challenge-v1`, its own nonce in `X-Veil-Agent-Nonce`, and `X-Veil-Agent-Proof`. A request without step 1's headers gets `401 Unauthorized`.
+3. The host checks the proof in constant time and closes the connection when it is wrong. Otherwise its first message is `auth.proof`:
+
+   ```json
+   {
+     "type": "auth.proof",
+     "protocolVersion": 1,
+     "proof": "056ee85a49da1caa1b5db05796e1c5330c01f7b75b1369a72b54cda663dc43c7"
+   }
+   ```
+
+4. The agent reads nothing else, and sends nothing, until that message arrives. It closes the connection with `1008` when the first message is anything else or the proof is wrong, and drops it when none arrives within 10 seconds. The message may be at most 1 KiB. `auth.proof` gets no reply and does not count as the request that turns an event connection into a request connection.
+
+Both proofs are HMAC-SHA256 under the 32 key bytes, written as 64 lowercase hex digits, over the ASCII text `veil-agent-auth-v1`, the role, the host's nonce, and the agent's nonce, joined by line feeds, with the nonces in lowercase. The role is `agent` in `X-Veil-Agent-Proof` and `host` in `auth.proof`. Each side's proof covers the other's fresh nonce, so a recorded proof is useless, and the roles differ, so neither proof can be handed back as the other.
+
+Test vector, checked by both sides' tests:
+
+| | |
+|---|---|
+| key | `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` |
+| host nonce | `11` repeated 32 times |
+| agent nonce | `22` repeated 32 times |
+| agent proof | `c12f6683c088fd2a4bfbbce348d77ae6c280a2f65c423c78cab8e3da84ea31a2` |
+| host proof | `056ee85a49da1caa1b5db05796e1c5330c01f7b75b1369a72b54cda663dc43c7` |
 
 Executable protocol helpers live in `packages/protocol`. Harness tools should import that package instead of duplicating message type strings or structured error shapes.
 

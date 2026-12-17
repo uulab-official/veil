@@ -29,7 +29,7 @@ Built and unit-tested, not yet checked on a live guest: clipboard text, images, 
 and drop into Windows; Windows notifications on the Mac; trackpad gestures; suspend and resume;
 snapshots (qcow2 disks); resizing the Windows window with its Mac window; the pause before the Mac disk
 fills up; the question before quitting with Windows running; User Account Control prompts in their own Mac
-window and input to windows running as administrator; the per-user agent token; the owner-only display
+window and input to windows running as administrator; the agent key of each boot and its challenge handshake; the owner-only display
 socket; and Veil updating itself with Sparkle (`docs/release-updates.md`).
 
 Not there yet:
