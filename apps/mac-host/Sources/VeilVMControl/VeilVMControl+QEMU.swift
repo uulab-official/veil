@@ -142,6 +142,8 @@ extension VeilVMControl {
             qmpSocketPath: qmpSocketURL.path
         ) + (try diskRunLockArguments(for: profile)) + (try agentTokenArguments())
         try QEMUVMRuntimeBooter.startTPMEmulatorIfNeeded(plan: plan)
+        // A QEMU that connected takes swtpm down with it; one that never did leaves it behind.
+        defer { QEMUVMRuntimeBooter.stopUnclaimedTPMEmulator(plan: plan) }
 
         let processOutput = try runBoundedQEMU(
             executablePath: plan.executablePath,
@@ -272,7 +274,13 @@ extension VeilVMControl {
         process.standardOutput = logHandle
         process.standardError = logHandle
         try QEMUVMRuntimeBooter.startTPMEmulatorIfNeeded(plan: plan)
-        try process.run()
+        do {
+            try process.run()
+        } catch {
+            // swtpm exits by itself only after QEMU has connected to it and gone away again.
+            QEMUVMRuntimeBooter.stopUnclaimedTPMEmulator(plan: plan)
+            throw error
+        }
         if bootDisplayMode == .nativeCocoa {
             bringQEMUToFrontIfAllowed()
         }
@@ -288,6 +296,7 @@ extension VeilVMControl {
                   timeoutSeconds: 5
               ),
               isProcessRunning(pid: qemuPID) else {
+            QEMUVMRuntimeBooter.stopUnclaimedTPMEmulator(plan: plan)
             throw VMControlError.qemuLaunchExited(
                 pid: process.processIdentifier,
                 terminationStatus: process.terminationStatus,
