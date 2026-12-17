@@ -821,6 +821,11 @@ Still open:
   token after it refused the challenge, and one from 0.1.x, which checks nothing, is used as it answers.
   Once the agent of a boot has proved the key, neither is accepted for that boot and the token is no
   longer sent.
+- A snapshot of a running Windows holds the secrets of the boot it was saved in. Loading one under a
+  later boot brought back an agent that proves the earlier key, which the host refused until Windows
+  restarted. A copy of the secrets is now kept with each snapshot that has memory and is used again when
+  the snapshot is loaded, in the app and in `veil-vmctl` (`GuestAgentAccessStore.snapshotChanged`). A
+  snapshot from before this gets back the one token the earlier host had.
 
 Checked:
 
@@ -842,6 +847,8 @@ Still open:
 
 - Until the agent of a boot has proved the key once, a peer that does not take up the challenge is treated
   as an older agent. A boot whose agent never connected leaves that open while Windows is off.
+- A snapshot's secrets are found by the disk's path and the snapshot's name. A disk file that is moved
+  leaves its snapshots without them, and Windows loaded from one must then be restarted to be reached.
 - The connection is authenticated, not encrypted, and a proof is not bound to the bytes that follow it.
   Both would need the channel itself to be keyed (TLS with a pre-shared key, or a Unix socket).
 - `HostDashboardModel` size, Core Animation uploading each presented image in full, and the IME candidate
