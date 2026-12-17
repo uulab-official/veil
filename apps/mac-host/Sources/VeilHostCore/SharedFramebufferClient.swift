@@ -6,8 +6,9 @@ import Foundation
 /// to the main thread.
 ///
 /// A worker thread reads the socket; each update only marks the frame dirty. At most one delivery is in
-/// flight, and it snapshots the whole shared buffer at that moment, so a burst of updates becomes one frame
-/// and the screen never works through a backlog. The connection retries until `stop()`.
+/// flight: a background queue snapshots the whole shared buffer at that moment and the main thread only
+/// receives the finished image, so a burst of updates becomes one frame and the screen never works through
+/// a backlog. The connection retries until `stop()`.
 public final class SharedFramebufferClient: @unchecked Sendable {
     public typealias FrameHandler = @MainActor (CGImage) -> Void
 
@@ -20,9 +21,26 @@ public final class SharedFramebufferClient: @unchecked Sendable {
     private var surface: (width: Int, height: Int, stride: Int, format: UInt32)?
     private var deliveryScheduled = false
     private var dirty = false
+    private let snapshotQueue = DispatchQueue(label: "app.veil.shared-framebuffer.snapshot", qos: .userInteractive)
 
-    public init(socketPath: String, onFrame: @escaping FrameHandler) {
+    private let openSharedMemory: @Sendable (String) -> Int32
+
+    public convenience init(socketPath: String, onFrame: @escaping FrameHandler) {
+        self.init(
+            socketPath: socketPath,
+            openSharedMemory: { name in name.withCString { Self.openSharedMemoryReadOnly($0) } },
+            onFrame: onFrame
+        )
+    }
+
+    /// `openSharedMemory` returns a readable descriptor for the buffer QEMU named, or -1. Tests map a file.
+    init(
+        socketPath: String,
+        openSharedMemory: @escaping @Sendable (String) -> Int32,
+        onFrame: @escaping FrameHandler
+    ) {
         self.socketPath = socketPath
+        self.openSharedMemory = openSharedMemory
         self.onFrame = onFrame
     }
 
@@ -130,27 +148,35 @@ public final class SharedFramebufferClient: @unchecked Sendable {
                     || format == QEMUSharedFramebuffer.Message.pixmanA8R8G8B8 else {
                 return
             }
-            map(name: name, size: stride * height)
-            lock.lock()
-            surface = mapping == nil ? nil : (width, height, stride, format)
-            lock.unlock()
+            map(name: name, width: width, height: height, stride: stride, format: format)
             markDirty()
         case .update:
             markDirty()
         }
     }
 
-    private func map(name: String, size: Int) {
-        let fd = name.withCString { Self.openSharedMemoryReadOnly($0) }
-        guard fd >= 0 else {
-            return
+    /// Replaces the mapping and the surface it describes together, or clears both.
+    ///
+    /// They change under one lock: a snapshot that saw the new size with the old, smaller mapping read past
+    /// its end. A buffer shorter than the surface it is said to hold is refused for the same reason, since
+    /// touching a mapping beyond its object ends the process.
+    private func map(name: String, width: Int, height: Int, stride: Int, format: UInt32) {
+        let size = stride * height
+        let fd = openSharedMemory(name)
+        var pointer: UnsafeMutableRawPointer?
+        if fd >= 0 {
+            var status = stat()
+            if fstat(fd, &status) == 0, status.st_size >= off_t(size) {
+                let mapped = mmap(nil, size, PROT_READ, MAP_SHARED, fd, 0)
+                pointer = mapped == MAP_FAILED ? nil : mapped
+            }
+            close(fd)
         }
-        defer { close(fd) }
-        let pointer = mmap(nil, size, PROT_READ, MAP_SHARED, fd, 0)
         lock.lock()
         unmapLocked()
-        if let pointer, pointer != MAP_FAILED {
+        if let pointer {
             mapping = (pointer, size)
+            surface = (width, height, stride, format)
         }
         lock.unlock()
     }
@@ -185,42 +211,71 @@ public final class SharedFramebufferClient: @unchecked Sendable {
         guard schedules else {
             return
         }
-        Task { @MainActor [weak self] in
-            self?.deliver()
+        snapshotQueue.async { [weak self] in
+            self?.snapshotAndDeliver()
         }
     }
 
-    @MainActor
-    private func deliver() {
+    /// Copies the shared buffer into an image here, off the main thread, then hands the image over.
+    ///
+    /// The copy is the whole screen (16 MB at 2560 by 1600), and it used to run on the main thread for
+    /// every frame, between the user's input events. The next snapshot starts only after the main thread
+    /// has taken this one, so a main thread that falls behind skips frames instead of collecting images.
+    private func snapshotAndDeliver() {
         lock.lock()
-        deliveryScheduled = false
         guard dirty, let mapping, let surface else {
+            deliveryScheduled = false
             lock.unlock()
             return
         }
         dirty = false
         // A copy, taken now: Core Animation reads image memory later, while QEMU keeps writing the shared
-        // buffer.
+        // buffer. Under the lock, so the mapping cannot be replaced while it is read.
         let pixels = Data(bytes: mapping.pointer, count: surface.stride * surface.height)
         lock.unlock()
 
-        guard let provider = CGDataProvider(data: pixels as CFData),
-              let image = CGImage(
-                width: surface.width,
-                height: surface.height,
-                bitsPerComponent: 8,
-                bitsPerPixel: 32,
-                bytesPerRow: surface.stride,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue
-                    | CGImageAlphaInfo.noneSkipFirst.rawValue),
-                provider: provider,
-                decode: nil,
-                shouldInterpolate: false,
-                intent: .defaultIntent
-              ) else {
-            return
+        let image = Self.makeImage(pixels: pixels, width: surface.width, height: surface.height, stride: surface.stride)
+        Task { @MainActor [weak self] in
+            guard let self else {
+                return
+            }
+            if let image {
+                self.onFrame(image)
+            }
+            self.deliveryFinished()
         }
-        onFrame(image)
+    }
+
+    private func deliveryFinished() {
+        lock.lock()
+        let again = dirty && !stopped
+        deliveryScheduled = again
+        lock.unlock()
+        if again {
+            snapshotQueue.async { [weak self] in
+                self?.snapshotAndDeliver()
+            }
+        }
+    }
+
+    static func makeImage(pixels: Data, width: Int, height: Int, stride: Int) -> CGImage? {
+        guard width > 0, height > 0, stride >= width * 4, pixels.count >= stride * height,
+              let provider = CGDataProvider(data: pixels as CFData) else {
+            return nil
+        }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: stride,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue
+                | CGImageAlphaInfo.noneSkipFirst.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
     }
 }

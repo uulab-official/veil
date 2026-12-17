@@ -24,12 +24,22 @@ final class HostFolderSharing {
         guard let path = UserDefaults.standard.string(forKey: Self.folderDefaultsKey), !path.isEmpty else {
             return nil
         }
-        return URL(fileURLWithPath: path, isDirectory: true)
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        // A folder saved before the policy existed is not served either; `sync` then takes the drive away.
+        return HostFolderSharePolicy.refusal(for: url) == nil ? url : nil
     }
 
-    func setFolder(_ url: URL?) {
+    /// Shares `url`, or stops sharing for nil. Returns why a folder was refused and leaves the current
+    /// choice alone: see `HostFolderSharePolicy`.
+    @discardableResult
+    func setFolder(_ url: URL?) -> HostFolderSharePolicy.Refusal? {
+        if let url, let refusal = HostFolderSharePolicy.refusal(for: url) {
+            VeilLog.window.notice("Host folder refused: \(String(describing: refusal), privacy: .public)")
+            return refusal
+        }
         UserDefaults.standard.set(url?.path, forKey: Self.folderDefaultsKey)
         mountedFor = nil
+        return nil
     }
 
     /// Cheap when nothing changed, so it runs on every agent poll.
@@ -96,8 +106,24 @@ final class HostFolderSharing {
         panel.allowsMultipleSelection = false
         panel.prompt = String(localized: "Share with Windows")
         panel.message = String(localized: "Windows shows this folder as drive M:. Only this folder is shared.")
-        if panel.runModal() == .OK, let url = panel.url {
-            setFolder(url)
+        if panel.runModal() == .OK, let url = panel.url, let refusal = setFolder(url) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "Veil can't share this folder with Windows")
+            alert.informativeText = Self.explanation(for: refusal)
+            alert.runModal()
+        }
+    }
+
+    /// Windows can write to the shared folder, so these say what that would have reached.
+    static func explanation(for refusal: HostFolderSharePolicy.Refusal) -> String {
+        switch refusal {
+        case .homeFolder, .containsHomeFolder:
+            return String(localized: "It contains your Library and other settings that run on this Mac. Choose a folder inside your home folder instead, such as Documents or Desktop.")
+        case .library, .hiddenHomeFolder:
+            return String(localized: "It holds settings and programs that run on this Mac, so Windows can't be given access to it.")
+        case .systemFolder:
+            return String(localized: "macOS and its apps run from this folder, so Windows can't be given access to it.")
         }
     }
 }

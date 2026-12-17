@@ -13,7 +13,7 @@ public class BgraDeflateTileTests
         var pixels = Enumerable.Range(0, 4 * 3 * 4).Select(index => (byte)index).ToArray();
         var rect = new WindowFrameTileRect(1, 1, 2, 2);
 
-        var payload = Convert.FromBase64String(GdiWindowFrameCapture.EncodeRegionBgraDeflate(pixels, 4, rect));
+        var payload = GdiWindowFrameCapture.EncodeRegionBgraDeflate(pixels, 4, rect);
         using var inflater = new DeflateStream(new MemoryStream(payload), CompressionMode.Decompress);
         using var inflated = new MemoryStream();
         inflater.CopyTo(inflated);
@@ -33,6 +33,28 @@ public class BgraDeflateTileTests
         var message = FrameChannelCodec.Encode(tile);
 
         Assert.Equal(FrameChannelCodec.BgraDeflateFormat, message[4]);
+    }
+
+    [Fact]
+    public void ATileThatCarriesBytesEncodesLikeOneThatCarriesBase64()
+    {
+        var bytes = new byte[] { 9, 8, 7, 6, 5 };
+        var rect = new WindowFrameTileRect(1, 1, 2, 2);
+        var fromBase64 = new WindowFrameTile("hwnd:1", 7, 4, 3, 1, false, rect,
+            Convert.ToBase64String(bytes), FrameChannelCodec.BgraDeflateFormat);
+        var fromBytes = new WindowFrameTile("hwnd:1", 7, 4, 3, 1, false, rect,
+            string.Empty, FrameChannelCodec.BgraDeflateFormat, Payload: bytes);
+
+        Assert.Equal(FrameChannelCodec.Encode(fromBase64), FrameChannelCodec.Encode(fromBytes));
+    }
+
+    [Fact]
+    public void ATileWithNoPayloadAtAllIsRefused()
+    {
+        var tile = new WindowFrameTile("hwnd:1", 7, 4, 3, 1, false, new WindowFrameTileRect(1, 1, 2, 2),
+            string.Empty, FrameChannelCodec.BgraDeflateFormat, Payload: []);
+
+        Assert.Throws<InvalidOperationException>(() => FrameChannelCodec.Encode(tile));
     }
 
     [Fact]

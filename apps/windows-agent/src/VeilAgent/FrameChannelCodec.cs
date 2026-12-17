@@ -53,13 +53,14 @@ public static class FrameChannelCodec
     /// Encodes a frame for the binary channel.
     /// </summary>
     /// <remarks>
-    /// The frame's <c>EncodedData</c> is base64 because that is what the JSON path needs. Decoding it
+    /// A PNG tile's <c>EncodedData</c> is base64 because that is what the JSON path needs. Decoding it
     /// here and sending raw bytes is what removes the 33% inflation; the guest pays one base64 decode
-    /// instead of the host paying a JSON parse over an inflated string.
+    /// instead of the host paying a JSON parse over an inflated string. A tile made for this channel
+    /// alone carries its bytes in <c>Payload</c> and pays neither.
     /// </remarks>
     public static byte[] Encode(WindowFrameTile tile)
     {
-        var payload = Convert.FromBase64String(tile.EncodedData);
+        var payload = tile.Payload ?? Convert.FromBase64String(tile.EncodedData);
         if (payload.Length == 0)
         {
             throw new InvalidOperationException("Frame channel messages must carry an image payload.");

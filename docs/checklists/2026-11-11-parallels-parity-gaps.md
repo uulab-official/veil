@@ -756,3 +756,49 @@ Still open:
 - Checked against headless Homebrew QEMU 11.1.3: an HMP command returned in under 1 ms, a `screendump`
   wrote its file in 3 ms, and `input-send-event` on a paused VM reported its error.
 - No `nc` call is left in the host.
+
+## Production hardening on 2026-12-17
+
+Host:
+
+- A start that failed after `swtpm` had been launched left that `swtpm` running for good: it only exits by
+  itself once QEMU has connected and gone away. Checked with swtpm 0.10.2. Every failed start added one.
+  The disk run lock is now checked before `swtpm` starts, and a QEMU that does not launch, or exits at
+  launch, stops the emulator it was given (`stopUnclaimedTPMEmulator`). It is stopped only when its pid
+  file, its live command line, and the state directory agree, and never while a running QEMU names its
+  socket. `veil-vmctl` and the second-machine launcher do the same.
+- QEMU ran with whatever working directory Veil had, so the GPU runtime's `_dxmt.log` appeared in the
+  user's folders. It now runs in the machine's `QEMU Launch` diagnostics folder.
+- The Coherence framebuffer was copied, 33 MB for a 4K screen, on the main thread for every frame. The
+  copy and the image now happen on their own queue, and the next one starts only after the main thread has
+  taken the last, so a busy main thread skips frames instead of queueing them.
+- The same client could read past the end of a shared buffer that was smaller than the surface the guest
+  announced, or keep reading an old mapping after a failed remap. A buffer shorter than
+  `stride * height` is now refused, and the mapping and its geometry change together.
+- A shared Mac folder is refused where a file written from Windows would run on the Mac: the home folder,
+  `~/Library`, hidden folders in it, and system folders (`HostFolderSharePolicy`; docs/protocol.md § Mac
+  Folder In Windows). Uploads stop before they take the Mac's volume under 2 GiB free.
+- A Windows notification always carries a subtitle Veil writes, `Windows · <app>`, and its title is one
+  line. A Windows program could otherwise show a notification that read as one from macOS or from Veil.
+
+Agent:
+
+- Every capture allocated a buffer the size of the window, 16 MB for a large one, also on the ticks where
+  nothing had changed, which is most of them. The buffer a window's comparison is done with is now handed
+  to its next capture.
+- Deflated tiles were turned into base64 and straight back into bytes on their way to the binary frame
+  channel. They travel as bytes (`WindowFrameTile.Payload`).
+
+Checked without a Windows guest: the unit suites, a real `swtpm`-shaped process for the cleanup, a real
+socket and buffer file for the framebuffer client, and a release-configuration build of the app, the app
+launcher, and `veil-vmctl`. Not checked in the running app or on Windows.
+
+Still open:
+
+- The host does not authenticate the agent, and the agent token is the same for the life of a machine.
+  Both need a protocol change (a challenge on connect, a token per boot).
+- `HostDashboardModel` size, Core Animation uploading each presented image in full, and the IME candidate
+  window position.
+- A signed, notarized release needs the Developer ID and notary secrets in the repository; without them
+  the release workflow produces an ad-hoc signed build that is not published to the update feed
+  (docs/release-updates.md).

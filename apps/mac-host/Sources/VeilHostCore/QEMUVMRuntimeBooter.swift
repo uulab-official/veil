@@ -125,6 +125,7 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
     private let fixedDiagnosticsDirectory: URL?
     private let planBuilder: @Sendable (VMProfile) throws -> QEMUWindowsBootPlan
     private let tpmEmulatorRunner: @Sendable (QEMUWindowsBootPlan) throws -> Void
+    private let tpmEmulatorStopper: @Sendable (QEMUWindowsBootPlan) -> Void
     private let processRunner: @Sendable (Process) throws -> Void
     private let frontmostRunner: @Sendable () -> Void
     private let bootKeySender: @Sendable (URL) -> Bool
@@ -143,6 +144,7 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         diagnosticsDirectory: URL? = nil,
         planBuilder: @escaping @Sendable (VMProfile) throws -> QEMUWindowsBootPlan = QEMUVMRuntimeBooter.makePlan(for:),
         tpmEmulatorRunner: @escaping @Sendable (QEMUWindowsBootPlan) throws -> Void = QEMUVMRuntimeBooter.startTPMEmulatorIfNeeded,
+        tpmEmulatorStopper: @escaping @Sendable (QEMUWindowsBootPlan) -> Void = { QEMUVMRuntimeBooter.stopUnclaimedTPMEmulator(plan: $0) },
         processRunner: @escaping @Sendable (Process) throws -> Void = { try $0.run() },
         frontmostRunner: @escaping @Sendable () -> Void = QEMUVMRuntimeBooter.bringQEMUToFrontIfAllowed,
         bootKeySender: @escaping @Sendable (URL) -> Bool = QEMUVMRuntimeBooter.sendWindowsInstallerBootKey,
@@ -159,6 +161,7 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         self.runLockDirectory = runLockDirectory
         self.planBuilder = planBuilder
         self.tpmEmulatorRunner = tpmEmulatorRunner
+        self.tpmEmulatorStopper = tpmEmulatorStopper
         self.processRunner = processRunner
         self.frontmostRunner = frontmostRunner
         self.bootKeySender = bootKeySender
@@ -248,10 +251,23 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         // A Unix socket rather than a loopback port: any account on the Mac can open 127.0.0.1, and the
         // display connection carries the keyboard and mouse.
         let vncSocketURL = displayMode == .vncLoopback ? Self.vncSocketURL() : nil
+        // QEMU holds the disk's run lock for as long as it runs, so a second QEMU or a disk task cannot open
+        // the disk under it, even after Veil quits. Checked first only to say why a start cannot begin, and
+        // before the TPM emulator starts so a refused start leaves nothing running.
+        var runLockArguments: [String] = []
+        if let diskPath = profile.virtualDiskPath, !diskPath.isEmpty {
+            guard VMDiskRunLock.isAvailable(forVirtualDiskPath: diskPath, directory: runLockDirectory) else {
+                throw VMRuntimeError.virtualDiskBusy
+            }
+            runLockArguments = try VMDiskRunLock.qemuArguments(forVirtualDiskPath: diskPath, directory: runLockDirectory)
+        }
         try tpmEmulatorRunner(plan)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: plan.executablePath)
+        // QEMU and the libraries it loads write stray files (the GPU runtime's `_dxmt.log`, core dumps) to
+        // the working directory, which was whatever Veil or `veil-vmctl` happened to be started from.
+        process.currentDirectoryURL = launchDirectory
         process.arguments = QEMUWindowsBootLaunchPlanner().makeArguments(
             from: plan,
             serialLogPath: serialLogURL.path,
@@ -262,23 +278,21 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             vncSocketPath: vncSocketURL?.path,
             incomingMemoryStatePath: incomingMemoryStatePath
         )
-        process.arguments = (process.arguments ?? []) + tokenArguments
-        // QEMU holds the disk's run lock for as long as it runs, so a second QEMU or a disk task cannot open
-        // the disk under it, even after Veil quits. Checked first only to say why a start cannot begin.
-        if let diskPath = profile.virtualDiskPath, !diskPath.isEmpty {
-            guard VMDiskRunLock.isAvailable(forVirtualDiskPath: diskPath, directory: runLockDirectory) else {
-                throw VMRuntimeError.virtualDiskBusy
-            }
-            process.arguments = (process.arguments ?? [])
-                + (try VMDiskRunLock.qemuArguments(forVirtualDiskPath: diskPath, directory: runLockDirectory))
-        }
+        process.arguments = (process.arguments ?? []) + tokenArguments + runLockArguments
         if let extraEnvironment = plan.processEnvironment {
             process.environment = ProcessInfo.processInfo.environment.merging(extraEnvironment) { _, added in added }
         }
         process.standardOutput = logHandle
         process.standardError = logHandle
-        try processRunner(process)
+        do {
+            try processRunner(process)
+        } catch {
+            // swtpm exits by itself only after QEMU has connected to it and gone away again.
+            tpmEmulatorStopper(plan)
+            throw error
+        }
         if await Self.exitedAtLaunch(process) {
+            tpmEmulatorStopper(plan)
             try? logHandle.close()
             let detail = Self.launchFailureDetail(logURL: logURL)
             VeilLog.runtime.error("QEMU exited right after launch with status \(process.terminationStatus, privacy: .public).")
@@ -783,6 +797,67 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
 
         let withoutScheme = endpoint.dropFirst("unix:".count)
         return String(withoutScheme.split(separator: ",", maxSplits: 1).first ?? "")
+    }
+
+    /// Stops the TPM emulator started for `plan` when QEMU did not take it over.
+    ///
+    /// swtpm runs with `terminate`, so it exits when QEMU closes the control connection, but only once QEMU
+    /// has connected. A start that failed before that (QEMU missing, a bad argument, a port it could not
+    /// bind) left a swtpm running until logout, one more for every failed start. The pid file names the
+    /// one this start made; it is stopped only while its command line still names this state directory, so
+    /// a reused process ID is never signalled, and never while a running QEMU has its socket on its
+    /// command line, so a Windows that is up keeps its TPM.
+    @discardableResult
+    public static func stopUnclaimedTPMEmulator(plan: QEMUWindowsBootPlan) -> Bool {
+        stopUnclaimedTPMEmulator(stateDirectoryPath: plan.tpmStateDirectoryPath)
+    }
+
+    @discardableResult
+    public static func stopUnclaimedTPMEmulator(
+        stateDirectoryPath: String?,
+        commandLine: (Int32) -> String? = LocalVMRuntimeService.processCommandLine,
+        runningCommandLines: () -> String = QEMUVMRuntimeBooter.runningCommandLines,
+        terminate: (Int32) -> Void = { _ = ProcessTermination.terminateAndWait(pid: $0, grace: 2) }
+    ) -> Bool {
+        guard let tpmStateDirectoryPath = stateDirectoryPath, !tpmStateDirectoryPath.isEmpty else {
+            return false
+        }
+        let directory = URL(fileURLWithPath: tpmStateDirectoryPath)
+        let pidURL = directory.appendingPathComponent("swtpm.pid")
+        let socketPath = directory.appendingPathComponent("swtpm.sock").path
+        let claimed = runningCommandLines().split(separator: "\n").contains {
+            $0.contains("qemu-system-") && $0.contains(socketPath)
+        }
+        guard !claimed else {
+            return false
+        }
+        guard let text = try? String(contentsOf: pidURL, encoding: .utf8),
+              let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1,
+              let command = commandLine(pid),
+              command.contains("swtpm"), command.contains("dir=\(tpmStateDirectoryPath)") else {
+            return false
+        }
+        terminate(pid)
+        try? FileManager.default.removeItem(at: pidURL)
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("swtpm.sock"))
+        return true
+    }
+
+    /// Every running process's command line, one per line.
+    public static func runningCommandLines() -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["axww", "-o", "command="]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else {
+            return ""
+        }
+        // Drained before waiting so a long process list cannot fill the pipe and deadlock.
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return output
     }
 
     public static func startTPMEmulatorIfNeeded(plan: QEMUWindowsBootPlan) throws {

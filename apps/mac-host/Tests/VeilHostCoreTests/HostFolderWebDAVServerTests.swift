@@ -24,13 +24,29 @@ struct HostFolderWebDAVServerTests {
         let server: HostFolderWebDAVServer
         let port: UInt16
 
-        init(readOnly: Bool = false) throws {
+        /// No free-space floor unless a test sets one, so the suite does not depend on the disk it runs on.
+        init(
+            readOnly: Bool = false,
+            minimumFreeBytes: Int64 = 0,
+            freeBytes: @escaping @Sendable (String) -> Int64? = { _ in nil }
+        ) throws {
             base = FileManager.default.temporaryDirectory
                 .appendingPathComponent("veil-webdav-\(UUID().uuidString)", isDirectory: true)
             root = base.appendingPathComponent("shared", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            server = HostFolderWebDAVServer(root: root, token: HostFolderWebDAVServerTests.token, readOnly: readOnly)
+            server = HostFolderWebDAVServer(
+                root: root,
+                token: HostFolderWebDAVServerTests.token,
+                readOnly: readOnly,
+                minimumFreeBytes: minimumFreeBytes,
+                freeBytes: freeBytes
+            )
             port = try server.start()
+        }
+
+        /// What is in the shared folder now, upload leftovers included.
+        func listing() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
         }
 
         deinit {
@@ -388,6 +404,88 @@ struct HostFolderWebDAVServerTests {
 
         let unlock = try fixture.request("UNLOCK", "/\(Self.token)/new.docx", headers: ["Lock-Token": lock.headers["lock-token"] ?? ""])
         #expect(unlock.status == 204)
+    }
+
+    // MARK: - Free space
+
+    @Test("an upload that would leave the Mac under its free-space floor is refused before it is read")
+    func refusesAnUploadTheDiskCannotHold() throws {
+        let fixture = try Fixture(minimumFreeBytes: 1_000, freeBytes: { _ in 1_500 })
+
+        // 400 bytes leave 1100 free, above the floor; 600 would leave 900.
+        #expect(try fixture.request("PUT", "/\(Self.token)/fits.bin", body: Data(count: 400)).status == 201)
+        #expect(try fixture.request("PUT", "/\(Self.token)/big.bin", body: Data(count: 600)).status == 507)
+        #expect(try fixture.listing() == ["fits.bin"])
+    }
+
+    @Test("a chunked upload stops when the disk runs low while it arrives, and leaves nothing behind")
+    func stopsAChunkedUploadWhenSpaceRunsOut() throws {
+        final class Space: @unchecked Sendable {
+            private let lock = NSLock()
+            private var asked = 0
+            /// Plenty when the upload starts, nearly none at the first check during it.
+            func next() -> Int64 {
+                lock.withLock {
+                    asked += 1
+                    return asked == 1 ? 1 << 40 : 1 << 20
+                }
+            }
+        }
+        let space = Space()
+        let fixture = try Fixture(minimumFreeBytes: 1 << 30, freeBytes: { _ in space.next() })
+
+        // No Content-Length, so only the check while it arrives can stop it. 9 MiB crosses one interval.
+        let piece = Data(count: 1024 * 1024)
+        let head = "PUT /\(Self.token)/stream.bin HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        var raw = Data(head.utf8)
+        for _ in 0..<9 {
+            raw.append(Data("100000\r\n".utf8))
+            raw.append(piece)
+            raw.append(Data("\r\n".utf8))
+        }
+        raw.append(Data("0\r\n\r\n".utf8))
+        let reply = try #require(try fixture.exchange(raw).first)
+
+        #expect(reply.status == 507)
+        #expect(try fixture.listing().isEmpty)
+    }
+
+    @Test("an upload that ends just above the floor is not refused on its way in")
+    func acceptsAnUploadThatEndsJustAboveTheFloor() throws {
+        let mebibyte: Int64 = 1024 * 1024
+        let floor: Int64 = 1 << 30
+        /// Free space as the upload would leave it: 20 MiB over the floor when it starts, and 3 MiB over
+        /// by the time the last check runs.
+        final class Space: @unchecked Sendable {
+            private let lock = NSLock()
+            private var remaining: [Int64]
+            private let last: Int64
+            init(_ values: [Int64]) {
+                remaining = values
+                last = values[values.count - 1]
+            }
+            func next() -> Int64 {
+                lock.withLock { remaining.isEmpty ? last : remaining.removeFirst() }
+            }
+        }
+        let space = Space([floor + 20 * mebibyte, floor + 12 * mebibyte, floor + 3 * mebibyte])
+        let fixture = try Fixture(minimumFreeBytes: floor, freeBytes: { _ in space.next() })
+
+        // 17 MiB crosses two check intervals. The stated length fits: 20 MiB over the floor, 17 used.
+        let body = Data(count: 17 * 1024 * 1024)
+        #expect(try fixture.request("PUT", "/\(Self.token)/near.bin", body: body).status == 201)
+        #expect(try fixture.listing() == ["near.bin"])
+        let attributes = try FileManager.default.attributesOfItem(atPath: fixture.root.appendingPathComponent("near.bin").path)
+        #expect(attributes[.size] as? Int == body.count)
+    }
+
+    @Test("a volume whose free space cannot be read does not block uploads")
+    func unmeasurableVolumeStillAcceptsUploads() throws {
+        let fixture = try Fixture(minimumFreeBytes: 1 << 30, freeBytes: { _ in nil })
+
+        #expect(try fixture.request("PUT", "/\(Self.token)/a.bin", body: Data(count: 64)).status == 201)
+        #expect(WebDAVPaths.freeBytes(fixture.root.path).map { $0 > 0 } == true)
+        #expect(WebDAVPaths.freeBytes("/nonexistent/veil/path") == nil)
     }
 }
 

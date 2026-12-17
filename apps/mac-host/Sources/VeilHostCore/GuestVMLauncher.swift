@@ -188,7 +188,13 @@ public enum GuestVMLauncher {
         process.arguments = arguments
         process.standardOutput = logHandle
         process.standardError = logHandle
-        try process.run()
+        do {
+            try process.run()
+        } catch {
+            // swtpm exits by itself only after QEMU has connected to it and gone away again.
+            QEMUVMRuntimeBooter.stopUnclaimedTPMEmulator(stateDirectoryPath: plan.tpmStateDirectoryPath)
+            throw error
+        }
 
         return GuestVMLaunchRecord(
             pid: process.processIdentifier,
@@ -240,7 +246,9 @@ public enum GuestVMLauncher {
         }
         try FileManager.default.createDirectory(atPath: tpmStateDirectoryPath, withIntermediateDirectories: true)
         let socketPath = tpmStateDirectoryPath + "/swtpm.sock"
+        let pidPath = tpmStateDirectoryPath + "/swtpm.pid"
         try? FileManager.default.removeItem(atPath: socketPath)
+        try? FileManager.default.removeItem(atPath: pidPath)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tpmEmulatorPath)
@@ -248,6 +256,8 @@ public enum GuestVMLauncher {
             "socket", "--tpm2",
             "--tpmstate", "dir=\(tpmStateDirectoryPath)",
             "--ctrl", "type=unixio,path=\(socketPath),terminate",
+            // Lets a start that fails before QEMU connects stop this swtpm again.
+            "--pid", "file=\(pidPath)",
             "--daemon"
         ]
         try process.run()
