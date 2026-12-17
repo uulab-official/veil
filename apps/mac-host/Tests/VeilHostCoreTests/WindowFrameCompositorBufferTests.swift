@@ -128,8 +128,12 @@ struct WindowFrameCompositorBufferTests {
             context.setBlendMode(.copy)
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        return (0..<(width * height)).map { index in
-            UInt32(bytes[index * 4]) | UInt32(bytes[index * 4 + 1]) << 8 | UInt32(bytes[index * 4 + 2]) << 16
+        return (0..<(width * height)).map { (index: Int) -> UInt32 in
+            // One term per line: a single chained expression took the CI compiler too long to type-check.
+            let blue: UInt32 = UInt32(bytes[index * 4])
+            let green: UInt32 = UInt32(bytes[index * 4 + 1])
+            let red: UInt32 = UInt32(bytes[index * 4 + 2])
+            return blue | (green << 8) | (red << 16)
         }
     }
 }
