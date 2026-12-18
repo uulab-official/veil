@@ -956,7 +956,7 @@ Now:
   would replace them. The check does not go by the planned port (review of PR #5): a Windows that started
   beside another account's is on a chosen port, and 18444 can have been freed since. It reads what this
   account's `qemu-system-*` processes were started with and looks for a forward to the agent
-  (`QEMUVMRuntimeBooter.windowsOfThisAccount`).
+  (`QEMUVMRuntimeBooter.windowsOfThisAccount`). Corrected the same day; see the next section.
 - A QEMU of this account that is no such Windows and holds the planned port refuses the start as a busy
   port, with that QEMU named.
 - The port is read back from the launch record of the start (`GuestAgentEndpoint`), at most once a second.
@@ -999,3 +999,67 @@ Still open:
   chosen port and the next one chooses again.
 - Two starts of one account at the same moment, while another account holds 18444, each find no Windows
   yet and each take a free port. On 18444 QEMU's own bind still lets only one through.
+
+## The shared folder is checked before it is used, and Windows is found whatever QEMU is called, 2026-12-18
+
+Was:
+
+- The Mac side of the shared folder was "a directory exists at `/Volumes/VeilShared`". Files pasted into
+  Windows were copied into whatever was there, and Windows' file copies were read out of it: a folder or
+  drive of that name, another account's mount (macOS then puts this account's at `/Volumes/VeilShared-1`,
+  which was never looked at), or a share that another account of the Mac served on the forward's port
+  while Windows was off.
+- The check for a Windows this account already runs (the section above) went by the process name
+  `qemu-system-*`. A QEMU run through UTM's launcher, which `VEIL_QEMU_SYSTEM_AARCH64` allows, has the
+  launcher's name, so it was not found: a second Windows could start beside it, on a free port when 18444
+  was the first one's, and replace the account's agent secrets.
+
+Now:
+
+- `VMSharedFolderHostMountProbe` reads the mounted volumes (`getfsstat`) and counts a mount only when it is
+  an SMB mount of the share's root, made by this account, from 127.0.0.1 or `localhost`, on the port the
+  running Windows forwards to its SMB server (read from the launch record, `GuestSharedFolderEndpoint`),
+  and a QEMU of this account listens on that port now. It answers with the path macOS really mounted it
+  at. Each refusal says what was found instead.
+- Both file directions of the clipboard and `veil-vmctl shared-folder-status` use that answer. The app
+  writes the reason to the log when it does not paste or drops a file copy.
+- A Windows of this account is the process whose command line is QEMU's (`isQEMUSystemEmulatorCommand`, as
+  everywhere else in the runtime), that was started with a forward to the agent, and that listens on the
+  forwarded port. The listening socket tells QEMU from the shell `veil-vmctl` starts it under, whose
+  command spells the same arguments out. `LocalListenerOwner.emulatorDescription` asks the command line too
+  when the name does not say QEMU.
+
+Checked:
+
+- Unit tests for each refusal and for the accepted mount, for the path macOS chose (`-1`), for a moved
+  port, for reading SMB sources, for reading the shared folder's port from a launch record, and for
+  telling Windows from a shell and from a launcher. With the owner check and the listener check taken out
+  of the probe, the tests for them fail.
+- `getfsstat` on this Mac: `/` is read with its type, source and owner.
+- Headless QEMU 11.1.3 forwarding 28444 to the agent's port and 28447 to 445, started from a shell: three
+  processes spelled the forward in their command, and only the QEMU was taken for Windows. A share named
+  as mounted from 28447 counted; one from 28448, which `nc` of this account held, did not.
+- A real listening socket of the test process: that process is said to listen on it, and launchd is not.
+
+Not checked:
+
+- A real SMB mount. No SMB server could be started here without changing the Mac's settings or installing
+  one, and no Windows was used. That an SMB mount's type is `smbfs` and that its owner is the account that
+  mounted it follow from `statfs(2)`; **whether macOS writes the port into the mount's source was not
+  confirmed**. The probe therefore refuses a source that names another port and lets one that names none
+  through to the listener check.
+- A QEMU really run through UTM's launcher. The command line in the test is how the launcher is started,
+  not one captured from a run.
+- The app and `shared-folder-status` beside a running Windows.
+
+Still open:
+
+- A mount made while another account listened on the port keeps its connection after that listener is
+  gone and Windows has started on the port. Telling it apart needs Veil to make the mount itself, with the
+  listener checked first, which means asking for the Windows password in the app.
+- The shared folder's forward (18445) is still fixed. The probe already follows the port in the launch
+  record, so what is left is choosing a port at the start, the mount address in the steps and in
+  `shared-folder-status`, and the capability's check for the clause.
+- The steps for `awaitingHostMount` still say to mount the share when a mount was found and refused; the
+  reason is in the report's `hostMount.detail`.
+
