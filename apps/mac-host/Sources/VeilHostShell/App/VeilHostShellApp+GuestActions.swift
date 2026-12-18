@@ -239,8 +239,11 @@ extension VeilHostShellApp {
     @MainActor
     func sendHostClipboardFiles(_ urls: [URL]) async -> HostClipboardSendOutcome {
         let transport = QEMUWindowsSharedFolderTransport.guestSMB
+        // Asked before anything is copied: the files go only into the folder this Windows shares, not
+        // into whatever else is mounted or lying at its usual path.
         let mount = VMSharedFolderHostMountProbe.read(transport: transport)
         guard mount.isMounted, let mountPath = mount.mountPath else {
+            VeilLog.agent.notice("Did not paste files into Windows: \(mount.detail, privacy: .public)")
             return .failed(reason: ClipboardFilePasteRefusal.sharedFolderUnavailable.localizedDescription)
         }
         guard model.canSendHostClipboardFiles else {
@@ -316,7 +319,7 @@ extension VeilHostShellApp {
 
         let mount = VMSharedFolderHostMountProbe.read(transport: .guestSMB)
         guard mount.isMounted, let mountPath = mount.mountPath else {
-            VeilLog.agent.notice("Dropped a Windows file copy because the shared folder is not mounted on this Mac.")
+            VeilLog.agent.notice("Dropped a Windows file copy because the shared folder is not mounted on this Mac: \(mount.detail, privacy: .public)")
             return
         }
 

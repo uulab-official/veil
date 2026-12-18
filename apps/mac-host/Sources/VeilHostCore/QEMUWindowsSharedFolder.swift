@@ -304,13 +304,129 @@ public struct VMSharedFolderHostMountStatus: Codable, Equatable, Sendable {
     }
 }
 
+/// A volume mounted on this Mac, as `getfsstat` reports it.
+public struct HostMountedVolume: Equatable, Sendable {
+    /// Where it is mounted, such as `/Volumes/VeilShared`.
+    public var path: String
+    /// What is mounted there. For SMB, `//user@server:port/share`.
+    public var source: String
+    /// `smbfs`, `apfs`, and so on.
+    public var fileSystemType: String
+    /// The account that mounted it.
+    public var ownerID: UInt32
+
+    public init(path: String, source: String, fileSystemType: String, ownerID: UInt32) {
+        self.path = path
+        self.source = source
+        self.fileSystemType = fileSystemType
+        self.ownerID = ownerID
+    }
+
+    /// Every volume mounted now, without waiting for a server that does not answer.
+    public static func all() -> [HostMountedVolume] {
+        let count = getfsstat(nil, 0, MNT_NOWAIT)
+        guard count > 0 else {
+            return []
+        }
+        // Room for volumes mounted between the two calls.
+        var entries = Array(repeating: statfs(), count: Int(count) + 8)
+        let size = Int32(MemoryLayout.stride(ofValue: entries[0]) * entries.count)
+        let used = getfsstat(&entries, size, MNT_NOWAIT)
+        guard used > 0 else {
+            return []
+        }
+        return entries.prefix(Int(used)).map { entry in
+            HostMountedVolume(
+                path: withUnsafeBytes(of: entry.f_mntonname, text),
+                source: withUnsafeBytes(of: entry.f_mntfromname, text),
+                fileSystemType: withUnsafeBytes(of: entry.f_fstypename, text),
+                ownerID: entry.f_owner
+            )
+        }
+    }
+
+    private static func text(_ bytes: UnsafeRawBufferPointer) -> String {
+        String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    }
+}
+
+/// What an SMB mount names as its source: `//[domain;][user[:password]@]server[:port]/share`.
+struct SMBMountSource: Equatable {
+    /// Lowercased.
+    var host: String
+    /// Nil when the source names none, which is the SMB port itself (445).
+    var port: Int?
+    var shareName: String
+    /// True for a mount of a folder inside the share, whose root is not the share's.
+    var isBelowShareRoot: Bool
+
+    init?(_ text: String) {
+        guard text.hasPrefix("//") else {
+            return nil
+        }
+        let body = text.dropFirst(2)
+        guard let slash = body.firstIndex(of: "/") else {
+            return nil
+        }
+        let components = body[body.index(after: slash)...].split(separator: "/")
+        guard let share = components.first else {
+            return nil
+        }
+        shareName = share.removingPercentEncoding ?? String(share)
+        isBelowShareRoot = components.count > 1
+
+        var server = body[..<slash]
+        if let at = server.lastIndex(of: "@") {
+            server = server[server.index(after: at)...]
+        }
+        var hostText = server
+        var portText: Substring?
+        if server.hasPrefix("["), let close = server.firstIndex(of: "]") {
+            // An IPv6 address in brackets, with the port after them.
+            hostText = server[...close]
+            let rest = server[server.index(after: close)...]
+            portText = rest.hasPrefix(":") ? rest.dropFirst() : nil
+        } else if let colon = server.lastIndex(of: ":") {
+            hostText = server[..<colon]
+            portText = server[server.index(after: colon)...]
+        }
+        guard !hostText.isEmpty else {
+            return nil
+        }
+        host = (hostText.removingPercentEncoding ?? String(hostText)).lowercased()
+        if let portText {
+            guard let number = Int(portText), (1 ... 65_535).contains(number) else {
+                return nil
+            }
+            port = number
+        }
+    }
+}
+
 public enum VMSharedFolderHostMountProbe {
-    /// Checks for the mount by looking for the volume directory macOS creates for it.
+    /// Whether the folder this account's running Windows shares is mounted on the Mac, and where.
     ///
-    /// Injectable rather than calling `getmntinfo` directly so the readiness rules stay testable
-    /// without mounting anything.
+    /// Veil copies pasted files into the mount and copies Windows' file copies out of it, so a folder that
+    /// merely has the share's name is not enough: another account on the Mac can listen on the forward's
+    /// port while Windows is off, and `/Volumes/VeilShared` can be another account's mount or any other
+    /// volume or folder. The mount counts only when all of this holds:
+    ///
+    /// - it is an SMB mount of the share's root, made by this account;
+    /// - its source is this Mac, on the port the running Windows forwards to its SMB server. A source that
+    ///   names no port is let through to the next check: whether macOS writes the port into the source was
+    ///   not confirmed against a real mount, and a mount of the Mac's own SMB server is no other party's;
+    /// - a QEMU of this account listens on that port now, so what answers there is this Windows.
+    ///
+    /// What this cannot tell: a mount made earlier, while another account listened on the port, keeps its
+    /// connection after that listener is gone and Windows has started on the port.
+    ///
+    /// Everything read from the Mac is injectable, so the rules stay testable without mounting anything.
     public static func read(
         transport: QEMUWindowsSharedFolderTransport,
+        forwardedHostPort: Int? = GuestSharedFolderEndpoint.hostPort(),
+        mountedVolumes: () -> [HostMountedVolume] = HostMountedVolume.all,
+        accountID: UInt32 = getuid(),
+        emulatorListening: (Int) -> String? = LocalListenerOwner.emulatorDescription(loopbackPort:),
         directoryExists: (String) -> Bool = { path in
             var isDirectory: ObjCBool = false
             let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
@@ -323,18 +439,53 @@ public enum VMSharedFolderHostMountProbe {
                 detail: "This transport does not mount anything on the Mac."
             )
         }
-
-        guard directoryExists(expectedPath) else {
-            return VMSharedFolderHostMountStatus(
-                isMounted: false,
-                detail: "\(expectedPath) is not present, so the share is not mounted on this Mac."
-            )
+        let shareName = QEMUWindowsSharedFolderTransport.shareName
+        func refused(_ detail: String) -> VMSharedFolderHostMountStatus {
+            VMSharedFolderHostMountStatus(isMounted: false, detail: detail)
         }
 
+        let volumes = mountedVolumes()
+        let shares = volumes.compactMap { volume -> (volume: HostMountedVolume, source: SMBMountSource)? in
+            guard volume.fileSystemType == "smbfs",
+                  let source = SMBMountSource(volume.source),
+                  source.shareName.caseInsensitiveCompare(shareName) == .orderedSame,
+                  !source.isBelowShareRoot else {
+                return nil
+            }
+            return (volume, source)
+        }
+        let own = shares.filter { $0.volume.ownerID == accountID }
+
+        guard !own.isEmpty else {
+            if let other = shares.first {
+                return refused("\(other.volume.path) is a share that another account of this Mac mounted, so the share is not mounted for this account.")
+            }
+            if let volume = volumes.first(where: { $0.path == expectedPath }) {
+                return refused("\(expectedPath) is a \(volume.fileSystemType) volume and not the folder Windows shares, so Veil does not use it.")
+            }
+            if directoryExists(expectedPath) {
+                return refused("\(expectedPath) is a folder on this Mac and not the mounted share, so Veil does not use it.")
+            }
+            return refused("\(expectedPath) is not present, so the share is not mounted on this Mac.")
+        }
+
+        guard let port = forwardedHostPort else {
+            return refused("\(own[0].volume.path) is mounted, but this Windows was started without the shared folder port forward, so it is not this Windows' folder. Eject it.")
+        }
+        let loopbackHosts = [QEMUWindowsSharedFolderTransport.hostForwardAddress, "localhost"]
+        let fromForward = own.filter { loopbackHosts.contains($0.source.host) && ($0.source.port ?? port) == port }
+        guard !fromForward.isEmpty else {
+            return refused("\(own[0].volume.path) is mounted from \(own[0].volume.source), and Windows shares its folder through port \(port) of this Mac. Eject it and mount the share again.")
+        }
+        guard emulatorListening(port) != nil else {
+            return refused("\(fromForward[0].volume.path) is mounted, but no Windows of this account listens on port \(port) now, so Veil does not read or write it. Eject it, and mount the share again while Windows runs.")
+        }
+
+        let mounted = fromForward.first { $0.volume.path == expectedPath } ?? fromForward[0]
         return VMSharedFolderHostMountStatus(
             isMounted: true,
-            mountPath: expectedPath,
-            detail: "The share is mounted at \(expectedPath)."
+            mountPath: mounted.volume.path,
+            detail: "The share is mounted at \(mounted.volume.path)."
         )
     }
 }

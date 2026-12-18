@@ -130,34 +130,92 @@ struct GuestAgentEndpointTests {
         }
     }
 
-    @Test("a Windows of this account is told by the agent forward its QEMU was started with")
+    @Test("a Windows of this account is the QEMU started with the agent forward that listens on it")
     func findsWindowsByItsForward() {
-        let commands: [Int32: String] = [
+        let veil = "/Applications/Veil.app/Contents/Resources/qemu/bin/qemu-system-aarch64 -machine virt "
+            + "-netdev user,id=net0,hostfwd=tcp:127.0.0.1:51234-:18444,hostfwd=tcp:127.0.0.1:18445-:445 -display none"
+        let commands: [(pid: Int32, command: String)] = [
             // Forwards a port, but not to the agent: not a Windows of Veil's.
-            410: "/opt/qemu/bin/qemu-system-aarch64 -netdev user,id=n,hostfwd=tcp:127.0.0.1:18444-:22",
-            412: "/Applications/Veil.app/Contents/Resources/qemu/bin/qemu-system-aarch64 -machine virt "
-                + "-netdev user,id=net0,hostfwd=tcp:127.0.0.1:51234-:18444,hostfwd=tcp:127.0.0.1:18445-:445 -display none",
+            (410, "/opt/qemu/bin/qemu-system-aarch64 -netdev user,id=n,hostfwd=tcp:127.0.0.1:18444-:22"),
+            // The shell veil-vmctl starts QEMU under spells the same words out and listens on nothing.
+            (411, "/bin/sh -c exec \(veil)"),
+            (412, veil),
         ]
+        var asked: [Int32] = []
 
         let found = QEMUVMRuntimeBooter.windowsProcessOfThisAccount(
-            // 411 ended before it was asked about.
-            emulators: { [410, 411, 412] },
-            commandLine: { commands[$0] }
+            commands: { commands },
+            listens: { pid, port in
+                asked.append(pid)
+                return pid == 412 && port == 51_234
+            }
         )
 
         #expect(found == 412)
+        #expect(asked == [411, 412])
     }
 
-    @Test("no QEMU, and none that forwards to the agent, is no Windows of this account")
-    func findsNoWindowsWithoutAForward() {
-        #expect(QEMUVMRuntimeBooter.windowsProcessOfThisAccount(emulators: { [] }, commandLine: { _ in
-            Issue.record("nothing to ask about")
+    @Test("a QEMU run through UTM's launcher is found although its process is not named for QEMU")
+    func findsWindowsRunThroughALauncher() {
+        let launcher = "/Applications/UTM.app/Contents/XPCServices/QEMUHelper.xpc/Contents/MacOS/QEMULauncher.app/Contents/MacOS/QEMULauncher "
+            + "/Applications/UTM.app/Contents/Frameworks/qemu-aarch64-softmmu.framework/Versions/A/qemu-aarch64-softmmu "
+            + "-netdev user,id=net0,hostfwd=tcp:127.0.0.1:18444-:18444"
+
+        let commands: [(pid: Int32, command: String)] = [(77, "/usr/bin/python3 -m http.server 18444"), (78, launcher)]
+
+        let found = QEMUVMRuntimeBooter.windowsProcessOfThisAccount(
+            commands: { commands },
+            listens: { pid, port in pid == 78 && port == 18_444 }
+        )
+
+        #expect(found == 78)
+        #expect(LocalListenerOwner.isEmulator(name: "QEMULauncher", commandLine: { launcher }))
+        #expect(LocalListenerOwner.isEmulator(name: "qemu-system-aarch64", commandLine: {
+            Issue.record("the name already tells")
             return nil
+        }))
+        #expect(!LocalListenerOwner.isEmulator(name: "python3", commandLine: { "/usr/bin/python3 -m http.server 18444" }))
+        #expect(!LocalListenerOwner.isEmulator(name: "gone", commandLine: { nil }))
+    }
+
+    @Test("no QEMU, one that forwards nothing to the agent, and one that does not listen are no Windows")
+    func findsNoWindowsWithoutAListeningForward() {
+        #expect(QEMUVMRuntimeBooter.windowsProcessOfThisAccount(commands: { [] }, listens: { _, _ in
+            Issue.record("nothing to ask about")
+            return true
         }) == nil)
-        #expect(QEMUVMRuntimeBooter.windowsProcessOfThisAccount(
-            emulators: { [410] },
-            commandLine: { _ in "qemu-system-aarch64 -netdev user,id=n,hostfwd=tcp:127.0.0.1:18444-:22" }
-        ) == nil)
+        let other: [(pid: Int32, command: String)] = [
+            (410, "qemu-system-aarch64 -netdev user,id=n,hostfwd=tcp:127.0.0.1:18444-:22"),
+        ]
+        #expect(QEMUVMRuntimeBooter.windowsProcessOfThisAccount(commands: { other }, listens: { _, _ in true }) == nil)
+        let silent: [(pid: Int32, command: String)] = [
+            (410, "qemu-system-aarch64 -netdev user,id=n,hostfwd=tcp:127.0.0.1:18444-:18444"),
+        ]
+        #expect(QEMUVMRuntimeBooter.windowsProcessOfThisAccount(commands: { silent }, listens: { _, _ in false }) == nil)
+    }
+
+    @Test("a process list is read into ids and command lines")
+    func readsAProcessList() {
+        let lines = QEMUVMRuntimeBooter.commandLines(inProcessList: """
+          412 /opt/qemu/bin/qemu-system-aarch64 -machine virt -display none
+        90578 /bin/zsh -c echo  two  spaces
+        not a line
+        7
+
+        """)
+
+        #expect(lines.map(\.pid) == [412, 90_578])
+        #expect(lines.map(\.command) == [
+            "/opt/qemu/bin/qemu-system-aarch64 -machine virt -display none",
+            "/bin/zsh -c echo  two  spaces",
+        ])
+    }
+
+    @Test("this account's own processes are listed with their command lines")
+    func listsOwnProcesses() {
+        let own = QEMUVMRuntimeBooter.ownCommandLines()
+
+        #expect(own.contains { $0.pid == getpid() })
     }
 
     @Test("a port held by a QEMU of this account that is no Windows refuses the start")
@@ -252,6 +310,19 @@ struct GuestAgentEndpointTests {
         #expect(moved.arguments == ["-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:\(chosen)-:18444"])
     }
 
+    @Test("one process is asked whether it listens on a port, and another account's is never said to")
+    func asksOneProcessAboutAPort() throws {
+        let held = try listen()
+        defer { close(held.descriptor) }
+        let free = try #require(QEMUVMRuntimeBooter.freeLoopbackPort())
+
+        #expect(LocalListenerOwner.listens(getpid(), onLoopbackPort: held.port))
+        #expect(!LocalListenerOwner.listens(getpid(), onLoopbackPort: free))
+        // launchd is root's: its sockets cannot be read.
+        #expect(!LocalListenerOwner.listens(1, onLoopbackPort: held.port))
+        #expect(!LocalListenerOwner.listens(getpid(), onLoopbackPort: 70_000))
+    }
+
     @Test("the system hands out a port nothing listens on")
     func freeLoopbackPortIsFree() throws {
         let port = try #require(QEMUVMRuntimeBooter.freeLoopbackPort())
@@ -272,6 +343,45 @@ struct GuestAgentEndpointTests {
             startedAt: Date(timeIntervalSince1970: 1_797_552_000)
         )
         try JSONEncoder.veilDiagnostics.encode(record).write(to: url)
+    }
+
+    @Test("the shared folder's port is read back from a launch record")
+    func readsTheSharedFolderPortOfALaunchRecord() throws {
+        let directory = try temporaryDirectory()
+        let both = directory.appendingPathComponent("both.json")
+        let agentOnly = directory.appendingPathComponent("agent-only.json")
+        try writeRecord(
+            arguments: ["-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:18444-:18444,hostfwd=tcp:127.0.0.1:18445-:445"],
+            to: both
+        )
+        try writeRecord(arguments: ["-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:51234-:18444"], to: agentOnly)
+
+        let recorded = LaunchRecordForwards(launchRecordAt: both)
+        #expect(recorded.isRecorded)
+        #expect(recorded.agentHostPort == 18_444)
+        #expect(recorded.sharedFolderHostPort == 18_445)
+        #expect(GuestSharedFolderEndpoint.hostPort(in: recorded) == 18_445)
+
+        // Started while the port was taken: the plan left the forward out, and this Windows has none.
+        let withoutForward = LaunchRecordForwards(launchRecordAt: agentOnly)
+        #expect(withoutForward.isRecorded)
+        #expect(GuestSharedFolderEndpoint.hostPort(in: withoutForward) == nil)
+
+        // No start recorded: the port a start would forward.
+        let missing = LaunchRecordForwards(launchRecordAt: directory.appendingPathComponent("missing.json"))
+        #expect(missing.isRecorded == false)
+        #expect(GuestSharedFolderEndpoint.hostPort(in: missing) == 18_445)
+    }
+
+    @Test("the shared folder's forward is told from the agent's and from a user's own")
+    func readsTheSharedFolderForward() {
+        #expect(QEMUWindowsBootPlanner.sharedFolderHostPort(inArguments: [
+            "-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:18444-:18444,hostfwd=tcp:127.0.0.1:51235-:445",
+        ]) == 51_235)
+        // Not Veil's: bound to every address, or ending at another port in Windows.
+        #expect(QEMUWindowsBootPlanner.sharedFolderHostPort(inArguments: [
+            "-netdev", "user,id=net0,hostfwd=tcp::18445-:445,hostfwd=tcp:127.0.0.1:18445-:4450",
+        ]) == nil)
     }
 
     @Test("the port is read back from a launch record")

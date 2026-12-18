@@ -33,7 +33,7 @@ public enum GuestAgentEndpoint {
         if let explicit = environment[environmentKey], !explicit.isEmpty {
             return explicit
         }
-        return loopback(port: RecordedAgentForward.shared.port() ?? standardPort)
+        return loopback(port: RecordedForwards.shared.read().agentHostPort ?? standardPort)
     }
 
     public static func currentURL(
@@ -50,16 +50,48 @@ public enum GuestAgentEndpoint {
     /// The host port the QEMU of a launch record forwards to the agent. Nil without a record, and for one
     /// whose arguments carry no such forward.
     public static func hostPort(inLaunchRecordAt url: URL) -> Int? {
-        guard let data = try? Data(contentsOf: url),
-              let record = try? JSONDecoder.veilDiagnostics.decode(QEMULaunchRecord.self, from: data) else {
-            return nil
-        }
-        return QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: record.arguments)
+        LaunchRecordForwards(launchRecordAt: url).agentHostPort
     }
 
     /// Reads the launch record again on the next question. Called where a start has just written one.
     public static func launchRecordChanged() {
-        RecordedAgentForward.shared.forget()
+        RecordedForwards.shared.forget()
+    }
+}
+
+/// The host port through which the Mac reaches the folder Windows shares.
+public enum GuestSharedFolderEndpoint {
+    public static let standardPort = QEMUWindowsSharedFolderTransport.guestSMBHostPort
+
+    /// The port the latest start of this account's Windows forwards to the folder Windows shares. 18445
+    /// when no start is recorded. Nil for a start that forwards none: its plan left the forward out
+    /// because the port was taken, and nothing of that Windows listens there.
+    public static func hostPort() -> Int? {
+        hostPort(in: RecordedForwards.shared.read())
+    }
+
+    static func hostPort(in forwards: LaunchRecordForwards) -> Int? {
+        forwards.isRecorded ? forwards.sharedFolderHostPort : standardPort
+    }
+}
+
+/// The host ports a launch record's QEMU forwards into Windows.
+struct LaunchRecordForwards: Equatable {
+    /// False without a record that can be read.
+    var isRecorded = false
+    var agentHostPort: Int?
+    var sharedFolderHostPort: Int?
+
+    init() {}
+
+    init(launchRecordAt url: URL) {
+        guard let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder.veilDiagnostics.decode(QEMULaunchRecord.self, from: data) else {
+            return
+        }
+        isRecorded = true
+        agentHostPort = QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: record.arguments)
+        sharedFolderHostPort = QEMUWindowsBootPlanner.sharedFolderHostPort(inArguments: record.arguments)
     }
 }
 
@@ -84,27 +116,27 @@ public struct GuestAgentAddress: Sendable {
     }
 }
 
-/// The agent forward of the selected machine's latest launch record, read at most once a second: the
-/// answer is asked for with every connection and every status line, some of them on the main thread.
-private final class RecordedAgentForward: @unchecked Sendable {
-    static let shared = RecordedAgentForward()
+/// The forwards of the selected machine's latest launch record, read at most once a second: the answer is
+/// asked for with every connection and every status line, some of them on the main thread.
+private final class RecordedForwards: @unchecked Sendable {
+    static let shared = RecordedForwards()
 
     private static let lifetime: TimeInterval = 1
     private let lock = NSLock()
-    private var answer: (port: Int?, readAt: Date)?
+    private var answer: (forwards: LaunchRecordForwards, readAt: Date)?
 
-    func port(now: Date = Date()) -> Int? {
+    func read(now: Date = Date()) -> LaunchRecordForwards {
         lock.lock()
         defer { lock.unlock() }
         if let answer {
             let age = now.timeIntervalSince(answer.readAt)
             if age >= 0, age < Self.lifetime {
-                return answer.port
+                return answer.forwards
             }
         }
-        let port = GuestAgentEndpoint.hostPort(inLaunchRecordAt: JSONQEMULaunchRecordStore.defaultLatestRecordURL)
-        answer = (port, now)
-        return port
+        let forwards = LaunchRecordForwards(launchRecordAt: JSONQEMULaunchRecordStore.defaultLatestRecordURL)
+        answer = (forwards, now)
+        return forwards
     }
 
     func forget() {
