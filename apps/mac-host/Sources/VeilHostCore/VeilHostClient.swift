@@ -371,12 +371,15 @@ public struct AgentConnectionDiagnostic: Codable, Equatable, Sendable {
         errorMessage: String,
         hostForwardProbe: HostForwardProbeResult? = nil
     ) -> AgentConnectionDiagnostic {
+        // The forward's host port is the endpoint's, which is not 18444 after a start that found it taken.
+        let hostPort = URL(string: endpoint)?.port ?? GuestAgentEndpoint.standardPort
+        let forward = QEMUWindowsBootPlanner.guestAgentForwardClause(hostPort: hostPort)
         var nextActions = [
             "Confirm the Windows 11 Arm VM is running and has reached the desktop.",
             "Inside Windows, run Veil Shared\\Veil Guest Agent\\Install Veil Agent.cmd.",
             "If macOS can open the forwarded port but health still times out, run Veil Shared\\Veil Guest Agent\\Repair Veil Agent Connectivity.cmd and approve the Windows administrator prompt.",
             "If the agent still does not connect, run Veil Shared\\Veil Guest Agent\\Collect Veil Agent Diagnostics.cmd and inspect the desktop ZIP.",
-            "Confirm the QEMU/HVF plan includes hostfwd=tcp:127.0.0.1:18444-:18444 and restart the VM after changing the launch plan."
+            "Confirm the QEMU/HVF plan includes \(forward) and restart the VM after changing the launch plan."
         ]
         if hostForwardProbe?.status == .tcpOpen {
             nextActions.append("Mac can open the QEMU hostfwd TCP port, but WebSocket health did not respond; run the Veil connectivity repair command to refresh Windows Firewall rules and restart the agent.")

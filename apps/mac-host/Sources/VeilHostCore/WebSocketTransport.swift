@@ -15,7 +15,8 @@ public enum URLSessionWebSocketTransportError: Error, LocalizedError, Equatable,
 }
 
 public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
-    private let url: URL
+    /// Asked for each new connection, so one opened after Windows started on another host port goes there.
+    private let address: GuestAgentAddress
     private let session: URLSession
     /// What every connection proves itself with; see `AgentWebSocket`.
     private let access: GuestAgentAccessSource
@@ -27,10 +28,29 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         session: URLSession = .shared,
         access: GuestAgentAccessSource = .store
     ) {
-        self.url = url
+        self.init(address: .fixed(url), session: session, access: access)
+    }
+
+    public init(
+        address: GuestAgentAddress,
+        session: URLSession = .shared,
+        access: GuestAgentAccessSource = .store
+    ) {
+        self.address = address
         self.session = session
         self.access = access
-        self.pool = Self.makePool(url: url, session: session, access: access)
+        self.pool = Self.makePool(address: address, session: session, access: access)
+    }
+
+    public init(
+        address: GuestAgentAddress,
+        requestTimeout: TimeInterval,
+        access: GuestAgentAccessSource = .store
+    ) {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = requestTimeout
+        configuration.timeoutIntervalForResource = requestTimeout
+        self.init(address: address, session: URLSession(configuration: configuration), access: access)
     }
 
     public init(
@@ -38,32 +58,25 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
         requestTimeout: TimeInterval,
         access: GuestAgentAccessSource = .store
     ) {
-        let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = requestTimeout
-        configuration.timeoutIntervalForResource = requestTimeout
-        let session = URLSession(configuration: configuration)
-        self.url = url
-        self.session = session
-        self.access = access
-        self.pool = Self.makePool(url: url, session: session, access: access)
+        self.init(address: .fixed(url), requestTimeout: requestTimeout, access: access)
     }
 
     init(url: URL, pool: AgentConnectionPool) {
-        self.url = url
+        self.address = .fixed(url)
         self.session = .shared
         self.access = .fixed(nil)
         self.pool = pool
     }
 
     private static func makePool(
-        url: URL,
+        address: GuestAgentAddress,
         session: URLSession,
         access: GuestAgentAccessSource
     ) -> AgentConnectionPool {
         AgentConnectionPool(isUnsolicited: isUnsolicitedEvent) {
             URLSessionAgentSocket(
                 socket: AgentWebSocket(
-                    url: url,
+                    url: address.url,
                     session: session,
                     maximumMessageSize: maximumMessageByteCount,
                     access: access
@@ -74,7 +87,7 @@ public struct URLSessionWebSocketTransport: HostTransport, HostEventSource {
 
     /// A connection of its own, already connecting.
     private func agentSocket() -> AgentWebSocket {
-        AgentWebSocket(url: url, session: session, maximumMessageSize: Self.maximumMessageByteCount, access: access)
+        AgentWebSocket(url: address.url, session: session, maximumMessageSize: Self.maximumMessageByteCount, access: access)
     }
 
     public func send(_ message: Data, expectedReplies: Int) async throws -> [Data] {

@@ -2085,7 +2085,9 @@ struct QEMUWindowsBootPlanTests {
                 capture.arguments = process.arguments ?? []
             },
             frontmostRunner: {},
-            bootKeySender: { _ in true }
+            bootKeySender: { _ in true },
+            // Not asked of this Mac: a Windows running here would hold the port.
+            agentHostPortChooser: { QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: $0.arguments) }
         )
 
         let state = try await booter.start(profile: profile)
@@ -2181,7 +2183,8 @@ struct QEMUWindowsBootPlanTests {
             },
             bootKeySender: { _ in true },
             displayMode: .vncLoopback,
-            agentAccessDirectory: directory.appendingPathComponent("Agent Access", isDirectory: true)
+            agentAccessDirectory: directory.appendingPathComponent("Agent Access", isDirectory: true),
+            agentHostPortChooser: { QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: $0.arguments) }
         )
 
         let state = try await booter.start(profile: profile)

@@ -67,7 +67,8 @@ public struct URLSessionFrameChannel: HostFrameChannel {
     /// between host and guest has to surface rather than silently producing a window that never updates.
     public static let malformedFrameTolerance = 8
 
-    private let url: URL
+    /// The frame channel's own address, asked for each connection.
+    private let address: GuestAgentAddress
     private let session: URLSession
     /// What the connection proves itself with; see `AgentWebSocket`.
     private let access: GuestAgentAccessSource
@@ -77,7 +78,22 @@ public struct URLSessionFrameChannel: HostFrameChannel {
         session: URLSession = .shared,
         access: GuestAgentAccessSource = .store
     ) {
-        self.url = url
+        self.address = .fixed(url)
+        self.session = session
+        self.access = access
+    }
+
+    /// The frame channel of the agent at `agent`, worked out again for each connection: after Windows
+    /// started on another host port, the next connection goes to that port.
+    public init(
+        agent: GuestAgentAddress,
+        session: URLSession = .shared,
+        access: GuestAgentAccessSource = .store
+    ) {
+        self.address = GuestAgentAddress {
+            let endpoint = agent.url
+            return Self.frameChannelURL(agentEndpoint: endpoint.absoluteString) ?? endpoint
+        }
         self.session = session
         self.access = access
     }
@@ -144,7 +160,7 @@ public struct URLSessionFrameChannel: HostFrameChannel {
             WindowFrameChannelMessage.self,
             bufferingPolicy: .bufferingNewest(Self.frameBufferMessageCount)
         ) { continuation in
-            let task = AgentWebSocket(url: url, session: session, access: access)
+            let task = AgentWebSocket(url: address.url, session: session, access: access)
 
             continuation.onTermination = { @Sendable _ in
                 task.cancel()
