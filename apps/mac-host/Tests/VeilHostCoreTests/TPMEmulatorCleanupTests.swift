@@ -12,19 +12,48 @@ struct TPMEmulatorCleanupTests {
         return url
     }
 
-    /// A process whose command line looks like Veil's swtpm for `stateDirectory`, with its pid file written.
+    private struct FakeEmulatorDidNotStart: Error {}
+
+    /// A process whose command line looks like Veil's swtpm for `stateDirectory`, running once this returns.
+    ///
+    /// Like swtpm it writes its own pid file, and this waits for that file. `/bin/sh` on macOS begins by
+    /// replacing itself with the selected shell, and while it does the process's arguments cannot be read.
+    /// A pid file written here straight after the spawn let the cleanup look in that moment, find no
+    /// swtpm command line, and leave the process running.
     private func startFakeEmulator(in directory: URL, stateDirectory: URL) throws -> Process {
         let script = directory.appendingPathComponent("swtpm")
-        // Waits on a child it takes down with it, so stopping the script leaves nothing behind.
-        try Data("#!/bin/sh\ntrap 'kill $child; exit 0' TERM\nsleep 30 &\nchild=$!\nwait\n".utf8).write(to: script)
+        let pidFile = stateDirectory.appendingPathComponent("swtpm.pid")
+        // Waits on a child it takes down with it, so stopping the script leaves nothing behind. The pid
+        // file is moved into place whole, after the trap and the child are set.
+        let lines = [
+            "#!/bin/sh",
+            "trap 'kill $child; exit 0' TERM",
+            "sleep 30 &",
+            "child=$!",
+            "pid_file=${6#file=}",
+            "echo $$ > \"$pid_file.new\" && mv \"$pid_file.new\" \"$pid_file\"",
+            "wait",
+            ""
+        ]
+        try Data(lines.joined(separator: "\n").utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [script.path, "socket", "--tpm2", "--tpmstate", "dir=\(stateDirectory.path)"]
+        process.arguments = [
+            script.path, "socket", "--tpm2", "--tpmstate", "dir=\(stateDirectory.path)",
+            "--pid", "file=\(pidFile.path)"
+        ]
         try process.run()
-        try Data("\(process.processIdentifier)\n".utf8).write(to: stateDirectory.appendingPathComponent("swtpm.pid"))
+        let deadline = Date().addingTimeInterval(20)
+        while !FileManager.default.fileExists(atPath: pidFile.path) {
+            guard process.isRunning, Date() < deadline else {
+                process.terminate()
+                throw FakeEmulatorDidNotStart()
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
         FileManager.default.createFile(atPath: stateDirectory.appendingPathComponent("swtpm.sock").path, contents: nil)
         return process
     }
