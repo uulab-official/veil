@@ -432,24 +432,58 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
     /// The QEMU of a Windows this account already runs, named for a message, or nil when it runs none.
     static func windowsOfThisAccount() -> String? {
         windowsProcessOfThisAccount(
-            emulators: { LocalListenerOwner.ownProcessIDs(namedWithPrefix: "qemu-system-") },
-            commandLine: LocalVMRuntimeService.processCommandLine
+            commands: ownCommandLines,
+            listens: LocalListenerOwner.listens(_:onLoopbackPort:)
         ).map(LocalListenerOwner.description(ofProcess:))
     }
 
-    /// The first of `emulators` that was started with a forward to the agent's port in Windows. Told by
-    /// what the process was started with and not by a port it listens on, which differs from start to
-    /// start. A QEMU of this account that forwards nothing to the agent is not a Windows of Veil's.
+    /// The first of this account's processes that is a QEMU started with a forward to the agent's port in
+    /// Windows and that listens on the forwarded port.
+    ///
+    /// Told by what the process was started with and not by one port, which differs from start to start,
+    /// and by the command line and not the process name: a QEMU run through UTM's launcher has the
+    /// launcher's name. The listening socket tells the QEMU from a shell whose command only spells the
+    /// same words out, such as the one `veil-vmctl` starts QEMU under. A QEMU that forwards nothing to the
+    /// agent is not a Windows of Veil's.
     static func windowsProcessOfThisAccount(
-        emulators: () -> [Int32],
-        commandLine: (Int32) -> String?
+        commands: () -> [(pid: Int32, command: String)],
+        listens: (Int32, Int) -> Bool
     ) -> Int32? {
-        emulators().first { pid in
-            guard let command = commandLine(pid) else {
-                return false
+        for entry in commands() where LocalVMRuntimeService.isQEMUSystemEmulatorCommand(entry.command) {
+            let words = entry.command.split(whereSeparator: \.isWhitespace).map(String.init)
+            if let port = QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: words), listens(entry.pid, port) {
+                return entry.pid
             }
-            let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
-            return QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: words) != nil
+        }
+        return nil
+    }
+
+    /// The processes this account runs, each with its command line as `ps` prints it. By the real user:
+    /// `ps` can read every account's command lines, and another account's Windows is not this one's.
+    static func ownCommandLines() -> [(pid: Int32, command: String)] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-x", "-U", String(getuid()), "-ww", "-o", "pid=,command="]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else {
+            return []
+        }
+        // Drained before waiting so a long process list cannot fill the pipe and deadlock.
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return commandLines(inProcessList: output)
+    }
+
+    static func commandLines(inProcessList output: String) -> [(pid: Int32, command: String)] {
+        output.split(separator: "\n").compactMap { line in
+            let trimmed = line.drop(while: \.isWhitespace)
+            guard let separator = trimmed.firstIndex(where: \.isWhitespace),
+                  let pid = Int32(trimmed[..<separator]) else {
+                return nil
+            }
+            return (pid, String(trimmed[separator...].drop(while: \.isWhitespace)))
         }
     }
 

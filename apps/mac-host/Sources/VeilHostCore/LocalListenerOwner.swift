@@ -70,32 +70,34 @@ public enum LocalListenerOwner {
     /// The processes of this account with a TCP socket listening on `port` that a connection to `address`
     /// (4 or 16 bytes) reaches: one bound to that address, or to every address of its family.
     static func listenerPIDs(port: UInt16, reaching address: [UInt8]) -> [pid_t] {
-        var found: [pid_t] = []
-        for pid in ownProcessIDs() {
-            for descriptor in socketDescriptors(of: pid) {
-                var info = socket_fdinfo()
-                let size = Int32(MemoryLayout<socket_fdinfo>.size)
-                guard proc_pidfdinfo(pid, descriptor, PROC_PIDFDSOCKETINFO, &info, size) == size,
-                      info.psi.soi_kind == Int32(SOCKINFO_TCP) else {
-                    continue
-                }
-                let tcp = info.psi.soi_proto.pri_tcp
-                guard tcp.tcpsi_state == TSI_S_LISTEN else {
-                    continue
-                }
-                // The port is kept as it travels, most significant byte first.
-                let localPort = UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport).bigEndian
-                guard localPort == port else {
-                    continue
-                }
-                let localAddress = withUnsafeBytes(of: tcp.tcpsi_ini.insi_laddr) { Array($0) }
-                if reaches(address, flags: tcp.tcpsi_ini.insi_vflag, localAddress: localAddress) {
-                    found.append(pid)
-                    break
-                }
+        ownProcessIDs().filter { process($0, listensOn: port, reaching: address) }
+    }
+
+    /// Whether one process has a TCP socket listening on `port` that a connection to `address` reaches.
+    /// False for a process of another account, whose sockets cannot be read.
+    static func process(_ pid: pid_t, listensOn port: UInt16, reaching address: [UInt8]) -> Bool {
+        for descriptor in socketDescriptors(of: pid) {
+            var info = socket_fdinfo()
+            let size = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, descriptor, PROC_PIDFDSOCKETINFO, &info, size) == size,
+                  info.psi.soi_kind == Int32(SOCKINFO_TCP) else {
+                continue
+            }
+            let tcp = info.psi.soi_proto.pri_tcp
+            guard tcp.tcpsi_state == TSI_S_LISTEN else {
+                continue
+            }
+            // The port is kept as it travels, most significant byte first.
+            let localPort = UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport).bigEndian
+            guard localPort == port else {
+                continue
+            }
+            let localAddress = withUnsafeBytes(of: tcp.tcpsi_ini.insi_laddr) { Array($0) }
+            if reaches(address, flags: tcp.tcpsi_ini.insi_vflag, localAddress: localAddress) {
+                return true
             }
         }
-        return found
+        return false
     }
 
     /// This account's process listening on a port, named for a message: `qemu-system-aarch64 (process 412)`.
@@ -106,24 +108,37 @@ public enum LocalListenerOwner {
 
     /// This account's QEMU listening on a port of 127.0.0.1, named for a message. Nil when no process of
     /// this account listens there, and when the one that does is not a QEMU.
-    static func emulatorDescription(loopbackPort port: Int) -> String? {
+    public static func emulatorDescription(loopbackPort port: Int) -> String? {
         guard let port = UInt16(exactly: port) else {
             return nil
         }
         return listenerPIDs(port: port, reaching: [127, 0, 0, 1])
-            .first { name(ofProcess: $0).hasPrefix("qemu-system-") }
+            .first { pid in
+                isEmulator(name: name(ofProcess: pid), commandLine: { LocalVMRuntimeService.processCommandLine(pid: pid) })
+            }
             .map(description(ofProcess:))
+    }
+
+    /// Whether a process is QEMU's system emulator. Its name says so for a `qemu-system-*` program. A QEMU
+    /// run through another program, as UTM's launcher runs it, has that program's name, so the command
+    /// line is asked the way the rest of the runtime asks it. It is read only when the name does not tell.
+    static func isEmulator(name: String, commandLine: () -> String?) -> Bool {
+        name.hasPrefix("qemu-system-")
+            || commandLine().map(LocalVMRuntimeService.isQEMUSystemEmulatorCommand) == true
+    }
+
+    /// Whether this account's process `pid` listens on a port of 127.0.0.1.
+    static func listens(_ pid: pid_t, onLoopbackPort port: Int) -> Bool {
+        guard let port = UInt16(exactly: port) else {
+            return false
+        }
+        return process(pid, listensOn: port, reaching: [127, 0, 0, 1])
     }
 
     static func name(ofProcess pid: pid_t) -> String {
         var name = [CChar](repeating: 0, count: 256)
         let length = proc_name(pid, &name, UInt32(name.count))
         return length > 0 ? String(decoding: name.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : ""
-    }
-
-    /// This account's processes whose name starts with `prefix`, whatever they listen on.
-    static func ownProcessIDs(namedWithPrefix prefix: String) -> [pid_t] {
-        ownProcessIDs().filter { name(ofProcess: $0).hasPrefix(prefix) }
     }
 
     static func description(ofProcess pid: pid_t) -> String {
