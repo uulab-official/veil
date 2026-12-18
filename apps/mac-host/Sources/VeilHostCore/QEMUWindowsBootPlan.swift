@@ -316,8 +316,19 @@ public struct QEMUWindowsBootPlanner: Sendable {
     /// The host port QEMU arguments forward to the agent: the one in the `hostfwd` clause that starts at
     /// 127.0.0.1 and ends at the agent's port in Windows. Nil when the arguments carry no such clause.
     public static func guestAgentHostPort(inArguments arguments: [String]) -> Int? {
+        hostPort(inArguments: arguments, forwardedToGuestPort: guestAgentGuestPort)
+    }
+
+    /// The host port QEMU arguments forward to the folder Windows shares: the one in the `hostfwd` clause
+    /// that starts at 127.0.0.1 and ends at the SMB port in Windows. Nil when the arguments carry no such
+    /// clause, as for a Windows that started while the port was taken.
+    public static func sharedFolderHostPort(inArguments arguments: [String]) -> Int? {
+        hostPort(inArguments: arguments, forwardedToGuestPort: QEMUWindowsSharedFolderTransport.guestSMBGuestPort)
+    }
+
+    private static func hostPort(inArguments arguments: [String], forwardedToGuestPort guestPort: Int) -> Int? {
         let prefix = "hostfwd=tcp:\(QEMUWindowsSharedFolderTransport.hostForwardAddress):"
-        let suffix = "-:\(guestAgentGuestPort)"
+        let suffix = "-:\(guestPort)"
         for argument in arguments where argument.contains(prefix) {
             for clause in argument.split(separator: ",") where clause.hasPrefix(prefix) && clause.hasSuffix(suffix) {
                 let digits = clause.dropFirst(prefix.count).dropLast(suffix.count)

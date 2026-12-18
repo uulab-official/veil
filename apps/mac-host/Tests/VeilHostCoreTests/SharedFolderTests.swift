@@ -212,12 +212,43 @@ struct SharedFolderCapabilityTests {
 
 @Suite("Live shared folder host mount probe")
 struct SharedFolderHostMountProbeTests {
-    @Test("reports the mount when the volume directory is present")
-    func reportsMountWhenVolumePresent() {
-        let status = VMSharedFolderHostMountProbe.read(
+    private static let account: UInt32 = 501
+    private static let otherAccount: UInt32 = 502
+    private static let windows = "qemu-system-aarch64 (process 412)"
+
+    private static func share(
+        at path: String = "/Volumes/VeilShared",
+        from source: String = "//uulab@127.0.0.1:18445/VeilShared",
+        type: String = "smbfs",
+        owner: UInt32 = account
+    ) -> HostMountedVolume {
+        HostMountedVolume(path: path, source: source, fileSystemType: type, ownerID: owner)
+    }
+
+    private static let systemVolume = HostMountedVolume(
+        path: "/", source: "/dev/disk3s1s1", fileSystemType: "apfs", ownerID: 0
+    )
+
+    /// The probe beside a Windows of this account that forwards 18445, unless told otherwise.
+    private static func read(
+        _ volumes: [HostMountedVolume],
+        forwardedHostPort: Int? = 18_445,
+        emulatorListening: @escaping (Int) -> String? = { $0 == 18_445 ? windows : nil },
+        directoryExists: @escaping (String) -> Bool = { _ in false }
+    ) -> VMSharedFolderHostMountStatus {
+        VMSharedFolderHostMountProbe.read(
             transport: .guestSMB,
-            directoryExists: { $0 == "/Volumes/VeilShared" }
+            forwardedHostPort: forwardedHostPort,
+            mountedVolumes: { [systemVolume] + volumes },
+            accountID: account,
+            emulatorListening: emulatorListening,
+            directoryExists: directoryExists
         )
+    }
+
+    @Test("reports the share this account mounted from the port its Windows forwards")
+    func reportsTheMountedShare() {
+        let status = Self.read([Self.share()])
 
         #expect(status.isMounted)
         #expect(status.mountPath == "/Volumes/VeilShared")
@@ -225,14 +256,133 @@ struct SharedFolderHostMountProbeTests {
 
     @Test("withholds a mount path when nothing is mounted")
     func withholdsMountPathWhenNotMounted() {
-        let status = VMSharedFolderHostMountProbe.read(
-            transport: .guestSMB,
-            directoryExists: { _ in false }
-        )
+        let status = Self.read([])
 
         #expect(status.isMounted == false)
         #expect(status.mountPath == nil)
         #expect(status.detail.contains("/Volumes/VeilShared"))
+    }
+
+    @Test("a folder or another volume at the share's usual path is not the share")
+    func refusesWhatOnlyHasTheName() {
+        let folder = Self.read([], directoryExists: { $0 == "/Volumes/VeilShared" })
+        #expect(folder.isMounted == false)
+        #expect(folder.mountPath == nil)
+        #expect(folder.detail.contains("a folder on this Mac"))
+
+        let drive = Self.read([Self.share(from: "/dev/disk9s1", type: "exfat")], directoryExists: { _ in true })
+        #expect(drive.isMounted == false)
+        #expect(drive.detail.contains("exfat volume"))
+    }
+
+    @Test("another account's mount is passed over for this account's own, wherever macOS put it")
+    func findsThisAccountsMountBesideAnothers() {
+        let status = Self.read([
+            Self.share(at: "/Volumes/VeilShared", from: "//other@127.0.0.1:18445/VeilShared", owner: Self.otherAccount),
+            Self.share(at: "/Volumes/VeilShared-1"),
+        ])
+
+        #expect(status.isMounted)
+        #expect(status.mountPath == "/Volumes/VeilShared-1")
+    }
+
+    @Test("another account's mount alone is not this account's")
+    func refusesAnotherAccountsMount() {
+        let status = Self.read(
+            [Self.share(owner: Self.otherAccount)],
+            directoryExists: { $0 == "/Volumes/VeilShared" }
+        )
+
+        #expect(status.isMounted == false)
+        #expect(status.mountPath == nil)
+        #expect(status.detail.contains("another account"))
+    }
+
+    @Test("a share mounted from another port or another machine is not this Windows' folder")
+    func refusesAMountFromElsewhere() {
+        let otherPort = Self.read([Self.share(from: "//uulab@127.0.0.1:19000/VeilShared")])
+        #expect(otherPort.isMounted == false)
+        #expect(otherPort.detail.contains("//uulab@127.0.0.1:19000/VeilShared"))
+        #expect(otherPort.detail.contains("port 18445"))
+
+        let otherMachine = Self.read([Self.share(from: "//uulab@nas.local/VeilShared")])
+        #expect(otherMachine.isMounted == false)
+
+        let below = Self.read([Self.share(from: "//uulab@127.0.0.1:18445/VeilShared/Inbox")])
+        #expect(below.isMounted == false)
+
+        let otherShare = Self.read([Self.share(from: "//uulab@127.0.0.1:18445/Users")])
+        #expect(otherShare.isMounted == false)
+    }
+
+    @Test("a share is not used while no Windows of this account listens on the forwarded port")
+    func refusesWithoutThisAccountsWindowsOnThePort() {
+        // Windows is off, or another account holds the port and the mount went to it.
+        let status = Self.read([Self.share()], emulatorListening: { _ in nil })
+
+        #expect(status.isMounted == false)
+        #expect(status.mountPath == nil)
+        #expect(status.detail.contains("no Windows of this account listens on port 18445"))
+    }
+
+    @Test("a share is not used for a Windows that started without the forward")
+    func refusesWhenThisWindowsForwardsNothing() {
+        let status = Self.read([Self.share()], forwardedHostPort: nil, emulatorListening: { _ in
+            Issue.record("no port to ask about")
+            return nil
+        })
+
+        #expect(status.isMounted == false)
+        #expect(status.detail.contains("without the shared folder port forward"))
+    }
+
+    @Test("the share follows the port this Windows forwards")
+    func followsTheForwardedPort() {
+        let moved = Self.share(from: "//uulab@127.0.0.1:51235/VeilShared")
+        let listening: (Int) -> String? = { $0 == 51_235 ? Self.windows : nil }
+
+        #expect(Self.read([moved], forwardedHostPort: 51_235, emulatorListening: listening).isMounted)
+        #expect(Self.read([Self.share()], forwardedHostPort: 51_235, emulatorListening: listening).isMounted == false)
+    }
+
+    @Test("a source without a port, a host name for this Mac, and an escaped share name are let through")
+    func readsSourcesAsMacOSMayWriteThem() {
+        #expect(Self.read([Self.share(from: "//uulab@127.0.0.1/VeilShared")]).isMounted)
+        #expect(Self.read([Self.share(from: "//WORKGROUP;uulab:secret@localhost:18445/veilshared")]).isMounted)
+        #expect(Self.read([Self.share(from: "//uulab@127.0.0.1:18445/Veil%53hared/")]).isMounted)
+    }
+
+    @Test("an SMB source is read into its server, port and share")
+    func parsesSMBSources() throws {
+        let plain = try #require(SMBMountSource("//uulab@127.0.0.1:18445/VeilShared"))
+        #expect(plain.host == "127.0.0.1")
+        #expect(plain.port == 18_445)
+        #expect(plain.shareName == "VeilShared")
+        #expect(plain.isBelowShareRoot == false)
+
+        let guest = try #require(SMBMountSource("//GUEST:@Server.Local/Public%20Files/sub"))
+        #expect(guest.host == "server.local")
+        #expect(guest.port == nil)
+        #expect(guest.shareName == "Public Files")
+        #expect(guest.isBelowShareRoot)
+
+        let six = try #require(SMBMountSource("//me@[::1]:4450/share"))
+        #expect(six.host == "[::1]")
+        #expect(six.port == 4450)
+
+        #expect(SMBMountSource("/dev/disk3s1") == nil)
+        #expect(SMBMountSource("//server") == nil)
+        #expect(SMBMountSource("//server/") == nil)
+        #expect(SMBMountSource("//me@server:port/share") == nil)
+    }
+
+    @Test("the volumes mounted on this Mac are read with their type, source and owner")
+    func readsRealMountedVolumes() throws {
+        let root = try #require(HostMountedVolume.all().first { $0.path == "/" })
+
+        #expect(!root.fileSystemType.isEmpty)
+        #expect(!root.source.isEmpty)
+        #expect(root.ownerID == 0)
     }
 
     @Test("reports nothing to mount for transports macOS does not mount")
@@ -240,6 +390,10 @@ struct SharedFolderHostMountProbeTests {
         for transport in [QEMUWindowsSharedFolderTransport.hostSMB, .disabled] {
             let status = VMSharedFolderHostMountProbe.read(
                 transport: transport,
+                forwardedHostPort: 18_445,
+                mountedVolumes: { [Self.share()] },
+                accountID: Self.account,
+                emulatorListening: { _ in Self.windows },
                 directoryExists: { _ in true }
             )
 

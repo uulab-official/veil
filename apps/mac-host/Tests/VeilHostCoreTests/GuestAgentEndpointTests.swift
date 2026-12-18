@@ -345,6 +345,45 @@ struct GuestAgentEndpointTests {
         try JSONEncoder.veilDiagnostics.encode(record).write(to: url)
     }
 
+    @Test("the shared folder's port is read back from a launch record")
+    func readsTheSharedFolderPortOfALaunchRecord() throws {
+        let directory = try temporaryDirectory()
+        let both = directory.appendingPathComponent("both.json")
+        let agentOnly = directory.appendingPathComponent("agent-only.json")
+        try writeRecord(
+            arguments: ["-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:18444-:18444,hostfwd=tcp:127.0.0.1:18445-:445"],
+            to: both
+        )
+        try writeRecord(arguments: ["-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:51234-:18444"], to: agentOnly)
+
+        let recorded = LaunchRecordForwards(launchRecordAt: both)
+        #expect(recorded.isRecorded)
+        #expect(recorded.agentHostPort == 18_444)
+        #expect(recorded.sharedFolderHostPort == 18_445)
+        #expect(GuestSharedFolderEndpoint.hostPort(in: recorded) == 18_445)
+
+        // Started while the port was taken: the plan left the forward out, and this Windows has none.
+        let withoutForward = LaunchRecordForwards(launchRecordAt: agentOnly)
+        #expect(withoutForward.isRecorded)
+        #expect(GuestSharedFolderEndpoint.hostPort(in: withoutForward) == nil)
+
+        // No start recorded: the port a start would forward.
+        let missing = LaunchRecordForwards(launchRecordAt: directory.appendingPathComponent("missing.json"))
+        #expect(missing.isRecorded == false)
+        #expect(GuestSharedFolderEndpoint.hostPort(in: missing) == 18_445)
+    }
+
+    @Test("the shared folder's forward is told from the agent's and from a user's own")
+    func readsTheSharedFolderForward() {
+        #expect(QEMUWindowsBootPlanner.sharedFolderHostPort(inArguments: [
+            "-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:18444-:18444,hostfwd=tcp:127.0.0.1:51235-:445",
+        ]) == 51_235)
+        // Not Veil's: bound to every address, or ending at another port in Windows.
+        #expect(QEMUWindowsBootPlanner.sharedFolderHostPort(inArguments: [
+            "-netdev", "user,id=net0,hostfwd=tcp::18445-:445,hostfwd=tcp:127.0.0.1:18445-:4450",
+        ]) == nil)
+    }
+
     @Test("the port is read back from a launch record")
     func readsThePortOfALaunchRecord() throws {
         let directory = try temporaryDirectory()
