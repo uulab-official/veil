@@ -391,6 +391,46 @@ public struct AgentConnectionDiagnostic: Codable, Equatable, Sendable {
             nextActions: nextActions
         )
     }
+
+    /// Something answered on the agent's port, and Veil would not use it.
+    ///
+    /// The steps for a Windows that cannot be reached (install the agent, repair its firewall rule) send
+    /// the user into Windows, which is the wrong place: what answered may not be that Windows at all.
+    public static func refused(endpoint: String, refusal: GuestAgentAccessError) -> AgentConnectionDiagnostic {
+        AgentConnectionDiagnostic(
+            status: .unavailable,
+            endpoint: endpoint,
+            errorMessage: refusal.errorDescription,
+            nextActions: nextActions(after: refusal, endpoint: endpoint)
+        )
+    }
+
+    static func nextActions(after refusal: GuestAgentAccessError, endpoint: String) -> [String] {
+        switch refusal {
+        case .agentPortNotOwn:
+            var actions = [
+                "Start Windows from Veil in this Mac account. If it does not start, the message names the port that is in use.",
+                "If another account on this Mac runs Windows or another program on that port, close it there first.",
+                "Once Windows runs here, update Veil Tools in Windows. A current agent proves to Veil which Windows it runs in, and this check no longer applies."
+            ]
+            if URL(string: endpoint)?.host?.lowercased().hasSuffix("localhost") == true {
+                actions.insert(
+                    "Write 127.0.0.1 in place of localhost in the agent address. localhost does not say which listener a connection reaches.",
+                    at: 0
+                )
+            }
+            return actions
+        case .agentProofInvalid:
+            return [
+                "Restart Windows from Veil. Windows gets new agent secrets each time it starts, and what answered did not have this start's.",
+                "If you loaded a snapshot with another tool, load it from Veil or veil-vmctl, which bring back the secrets kept with that snapshot."
+            ]
+        case .agentStoppedProving:
+            return [
+                "Restart Windows from Veil. After that Veil reaches an older Veil Tools again and can update it."
+            ]
+        }
+    }
 }
 
 public enum HostForwardProbeStatus: String, Codable, Equatable, Sendable {
@@ -1131,6 +1171,9 @@ public struct VeilHostClient: HostDashboardService, Sendable {
         do {
             let health = try await loadHealth(timeoutNanoseconds: timeoutNanoseconds)
             return .connected(endpoint: endpoint, health: health)
+        } catch let refusal as GuestAgentAccessError {
+            // The port answered, so there is nothing to learn from opening it again.
+            return .refused(endpoint: endpoint, refusal: refusal)
         } catch {
             let probe = await Self.runBlocking(hostForwardProbe, endpoint, min(timeoutNanoseconds, 750_000_000))
             return .unavailable(

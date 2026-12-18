@@ -99,9 +99,10 @@ public enum VMPortForwardRuleValidator {
         [QEMUWindowsBootPlanner.guestAgentHostPort, QEMUWindowsSharedFolderTransport.guestSMBHostPort]
     }
 
-    /// Guest ports behind Veil's own forwards. The agent's control channel is unauthenticated, so a
-    /// second forward -- especially one on every interface -- would hand app launch, input, and the
-    /// clipboard to anyone who can reach the port.
+    /// Guest ports behind Veil's own forwards. An agent from before the key challenge checks nothing or
+    /// only a token, and a current one still talks in the clear, so a second forward -- especially one on
+    /// every interface -- would put app launch, input, and the clipboard in reach of anyone who can reach
+    /// the port.
     public static var reservedGuestPorts: Set<Int> {
         [QEMUWindowsBootPlanner.guestAgentGuestPort, QEMUWindowsSharedFolderTransport.guestSMBGuestPort]
     }

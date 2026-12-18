@@ -67,12 +67,25 @@ final class AgentWebSocket: @unchecked Sendable {
         let secrets = access.current()
         guard let key = secrets?.key else {
             // A Windows started by a Veil from before the challenge: the token, when it has one, is all its
-            // agent checks, and the task queues what is sent until the handshake is done.
+            // agent checks, and nothing shows that an answer comes from it. So the port must be this
+            // account's.
+            guard access.accountHoldsPort(url) else {
+                // Nothing listens, or another account does. Asked without the token, the first fails as a
+                // connection to a Windows that is off always has, and the second learns nothing.
+                let observer = AgentHandshakeObserver()
+                let probe = try start(GuestAgentAccessToken.request(for: url, token: nil), observer: observer)
+                try await observer.opened()
+                probe.cancel(with: .policyViolation, reason: nil)
+                throw GuestAgentAccessError.agentPortNotOwn
+            }
+            // The task queues what is sent until the handshake is done.
             return try start(GuestAgentAccessToken.request(for: url, token: secrets?.token), observer: nil)
         }
 
         // An agent that has proved this key cannot have become one that does not know the challenge. One
-        // that has not may be older than the challenge, and Veil must still reach it to update it.
+        // that has not may be older than the challenge, and Veil must still reach it to update it. Such
+        // an agent proves nothing, so it is reached only on a port this account holds: while Windows is
+        // off, another account could be the one answering.
         let agentMayPredateChallenge = !access.agentHasProven(key)
         let hostNonce = GuestAgentChallenge.newNonce()
         let observer = AgentHandshakeObserver()
@@ -88,6 +101,9 @@ final class AgentWebSocket: @unchecked Sendable {
             guard agentMayPredateChallenge else {
                 throw GuestAgentAccessError.agentStoppedProving
             }
+            guard access.accountHoldsPort(url) else {
+                throw GuestAgentAccessError.agentPortNotOwn
+            }
             return try start(GuestAgentAccessToken.request(for: url, token: secrets?.token), observer: nil)
         }
 
@@ -97,6 +113,10 @@ final class AgentWebSocket: @unchecked Sendable {
             guard agentMayPredateChallenge else {
                 task.cancel(with: .policyViolation, reason: nil)
                 throw GuestAgentAccessError.agentStoppedProving
+            }
+            guard access.accountHoldsPort(url) else {
+                task.cancel(with: .policyViolation, reason: nil)
+                throw GuestAgentAccessError.agentPortNotOwn
             }
             return task
         }

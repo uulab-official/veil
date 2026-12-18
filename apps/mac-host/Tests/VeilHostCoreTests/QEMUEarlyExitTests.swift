@@ -28,6 +28,41 @@ struct QEMUEarlyExitTests {
         #expect(error.errorDescription?.contains("Permission denied") == true)
     }
 
+    @Test("A forward QEMU could not listen on is read from its output")
+    func readsARefusedHostForward() {
+        // What QEMU 11.1.3 wrote when 127.0.0.1:28445 was taken, after an earlier line.
+        let output = "starting qemu-system-aarch64: -netdev user,id=n0,hostfwd=tcp:127.0.0.1:28445-:18444,"
+            + "hostfwd=tcp:127.0.0.1:28446-:445: Could not set up host forwarding rule 'tcp:127.0.0.1:28445-:18444'"
+
+        #expect(QEMUVMRuntimeBooter.refusedHostForward(inLaunchOutput: output)
+            == .init(isTCP: true, address: "127.0.0.1", port: 28_445))
+        #expect(QEMUVMRuntimeBooter.refusedHostForward(
+            inLaunchOutput: "Could not set up host forwarding rule 'udp::5353-:5353'"
+        ) == .init(isTCP: false, address: "", port: 5_353))
+        #expect(QEMUVMRuntimeBooter.refusedHostForward(
+            inLaunchOutput: "Could not set up host forwarding rule 'tcp:[::1]:8080-:80'"
+        ) == .init(isTCP: true, address: "::1", port: 8_080))
+        #expect(QEMUVMRuntimeBooter.refusedHostForward(
+            inLaunchOutput: "Could not open 'disk.img': Permission denied"
+        ) == nil)
+        #expect(QEMUVMRuntimeBooter.refusedHostForward(
+            inLaunchOutput: "Could not set up host forwarding rule 'tcp:127.0.0.1:port-:1'"
+        ) == nil)
+    }
+
+    @Test("A port in use is reported with who holds it, when that can be seen")
+    func namesTheHolderOfABusyPort() throws {
+        let named = VMRuntimeError.hostPortBusy(port: 18_444, holder: "qemu-system-aarch64 (process 412)")
+        #expect(named.errorDescription?.contains("port 18444") == true)
+        #expect(named.errorDescription?.contains("qemu-system-aarch64 (process 412)") == true)
+        let unseen = VMRuntimeError.hostPortBusy(port: 18_444, holder: nil)
+        #expect(unseen.errorDescription?.contains("another account") == true)
+
+        // UDP forwards are not looked up, and nothing listens on the discard port.
+        #expect(QEMUVMRuntimeBooter.holder(of: .init(isTCP: false, address: "", port: 5_353)) == nil)
+        #expect(QEMUVMRuntimeBooter.holder(of: .init(isTCP: true, address: "127.0.0.1", port: 9)) == nil)
+    }
+
     @Test("A process still running after the window is not reported")
     func keepsARunningProcess() async throws {
         let process = Process()

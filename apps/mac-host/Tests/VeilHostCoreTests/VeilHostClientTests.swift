@@ -89,6 +89,55 @@ struct VeilHostClientTests {
         #expect(diagnostic.nextActions.contains("If the agent still does not connect, run Veil Shared\\Veil Guest Agent\\Collect Veil Agent Diagnostics.cmd and inspect the desktop ZIP."))
     }
 
+    @Test("tells a refused connection apart from a Windows that cannot be reached")
+    func diagnosesARefusedConnection() async throws {
+        let probed = ProbeCount()
+        let client = VeilHostClient(
+            transport: FailingTransport(error: GuestAgentAccessError.agentPortNotOwn),
+            hostForwardProbe: { _, _ in
+                probed.increment()
+                return nil
+            }
+        )
+
+        let diagnostic = await client.diagnoseAgentConnection(endpoint: "ws://127.0.0.1:18444")
+
+        #expect(diagnostic.status == .unavailable)
+        #expect(diagnostic.errorMessage == GuestAgentAccessError.agentPortNotOwn.errorDescription)
+        #expect(diagnostic.nextActions.first?.hasPrefix("Start Windows from Veil in this Mac account.") == true)
+        // What answered may not be that Windows, so nothing sends the user into it.
+        #expect(!diagnostic.nextActions.contains { $0.contains("Inside Windows") || $0.contains(".cmd") })
+        #expect(diagnostic.hostForwardProbe == nil)
+        #expect(probed.value == 0)
+    }
+
+    @Test("names localhost as the reason when the agent address uses it")
+    func namesLocalhostForARefusedConnection() {
+        let actions = AgentConnectionDiagnostic.refused(
+            endpoint: "ws://localhost:18444",
+            refusal: .agentPortNotOwn
+        ).nextActions
+
+        #expect(actions.first?.hasPrefix("Write 127.0.0.1 in place of localhost") == true)
+        #expect(actions.count == 4)
+        #expect(
+            AgentConnectionDiagnostic.refused(endpoint: "ws://127.0.0.1:18444", refusal: .agentPortNotOwn)
+                .nextActions.count == 3
+        )
+    }
+
+    @Test("sends a Windows with other secrets back through a restart from Veil", arguments: [
+        GuestAgentAccessError.agentProofInvalid,
+        GuestAgentAccessError.agentStoppedProving
+    ])
+    func restartsAfterAFailedProof(refusal: GuestAgentAccessError) {
+        let diagnostic = AgentConnectionDiagnostic.refused(endpoint: "ws://127.0.0.1:18444", refusal: refusal)
+
+        #expect(diagnostic.errorMessage == refusal.errorDescription)
+        #expect(diagnostic.nextActions.first?.hasPrefix("Restart Windows from Veil.") == true)
+        #expect(!diagnostic.nextActions.contains { $0.contains(".cmd") })
+    }
+
     @Test("diagnoses stalled Windows agent with bounded timeout")
     func diagnosesStalledAgentWithBoundedTimeout() async throws {
         let client = VeilHostClient(transport: HangingTransport(), hostForwardProbe: { _, _ in nil })
@@ -818,6 +867,19 @@ private enum DiagnosticTransportError: Error, LocalizedError {
         case .connectionRefused:
             "Connection refused."
         }
+    }
+}
+
+private final class ProbeCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int {
+        lock.withLock { count }
+    }
+
+    func increment() {
+        lock.withLock { count += 1 }
     }
 }
 

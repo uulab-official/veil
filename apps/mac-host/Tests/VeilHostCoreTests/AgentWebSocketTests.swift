@@ -341,6 +341,130 @@ struct AgentWebSocketTests {
         #expect(server.messages == [request])
     }
 
+    @Test("An agent that proves the key is reached whoever holds the port")
+    func provesTheKeyOnAnyPort() async throws {
+        let server = try ChallengeAgentServer(.proves(key))
+        let url = try await server.start()
+        defer { server.stop() }
+        let access = GuestAgentAccessSource.fixed(
+            GuestAgentAccess(token: token, key: key),
+            accountHoldsPort: { _ in false }
+        )
+        let socket = AgentWebSocket(url: url, session: .shared, access: access)
+        defer { socket.cancel() }
+
+        try await socket.send(.string(request))
+
+        #expect(text(try await socket.receive()).contains(#""requestId":"a""#))
+        #expect(access.agentHasProven(key))
+    }
+
+    @Test("An answer without the challenge is not used on a port this account does not hold")
+    func refusesAnOlderAgentOnAnotherAccountsPort() async throws {
+        let server = try ChallengeAgentServer(.predatesChallenge)
+        let url = try await server.start()
+        defer { server.stop() }
+        let socket = AgentWebSocket(
+            url: url,
+            session: .shared,
+            access: .fixed(GuestAgentAccess(token: token, key: key), accountHoldsPort: { _ in false })
+        )
+        defer { socket.cancel() }
+
+        await #expect(throws: GuestAgentAccessError.agentPortNotOwn) {
+            try await socket.send(.string(request))
+        }
+
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(server.messages.isEmpty)
+        #expect(server.handshakes.count == 1)
+        #expect(server.handshakes.first?["x-veil-agent-token"] == nil)
+    }
+
+    @Test("The token is not sent after a refused challenge on a port this account does not hold")
+    func keepsTheTokenFromAnotherAccountsPort() async throws {
+        let server = try TokenOnlyAgentServer(token: token)
+        let url = try await server.start()
+        defer { server.stop() }
+        let socket = AgentWebSocket(
+            url: url,
+            session: .shared,
+            access: .fixed(GuestAgentAccess(token: token, key: key), accountHoldsPort: { _ in false })
+        )
+        defer { socket.cancel() }
+
+        await #expect(throws: GuestAgentAccessError.agentPortNotOwn) {
+            try await socket.send(.string(request))
+        }
+
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(server.handshakes.count == 1)
+        #expect(server.handshakes.first?["x-veil-agent-token"] == nil)
+    }
+
+    @Test("A Windows started before the challenge keeps its token from a port this account does not hold")
+    func sendsNoTokenToAnotherAccountsPortWithoutAKey() async throws {
+        let server = try ChallengeAgentServer(.predatesChallenge)
+        let url = try await server.start()
+        defer { server.stop() }
+        let socket = AgentWebSocket(
+            url: url,
+            session: .shared,
+            access: .fixed(GuestAgentAccess(token: token, key: nil), accountHoldsPort: { _ in false })
+        )
+        defer { socket.cancel() }
+
+        await #expect(throws: GuestAgentAccessError.agentPortNotOwn) {
+            try await socket.send(.string(request))
+        }
+
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(server.messages.isEmpty)
+        #expect(server.handshakes.count == 1)
+        #expect(server.handshakes.first?["x-veil-agent-token"] == nil)
+    }
+
+    @Test("Without a key, what refuses a request without the token never sees the token on such a port")
+    func asksWithoutTheTokenFirstOnAnotherAccountsPort() async throws {
+        let server = try TokenOnlyAgentServer(token: token)
+        let url = try await server.start()
+        defer { server.stop() }
+        let socket = AgentWebSocket(
+            url: url,
+            session: .shared,
+            access: .fixed(GuestAgentAccess(token: token, key: nil), accountHoldsPort: { _ in false })
+        )
+        defer { socket.cancel() }
+
+        // The refusal is reported as it is: nothing was reached.
+        let error = await #expect(throws: (any Error).self) {
+            try await socket.send(.string(request))
+        }
+        #expect(error as? GuestAgentAccessError == nil)
+
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(server.handshakes.count == 1)
+        #expect(server.handshakes.first?["x-veil-agent-token"] == nil)
+    }
+
+    @Test("A port nothing listens on fails as a connection, not as another account's port")
+    func reportsAClosedPortAsBefore() async throws {
+        // Bound and closed again, so nothing listens there.
+        let server = try ChallengeAgentServer(.predatesChallenge)
+        let url = try await server.start()
+        server.stop()
+        try? await Task.sleep(for: .milliseconds(200))
+
+        for access in [GuestAgentAccess(token: token, key: nil), GuestAgentAccess(token: token, key: key)] {
+            let socket = AgentWebSocket(url: url, session: .shared, access: .fixed(access))
+            defer { socket.cancel() }
+            let error = await #expect(throws: (any Error).self) {
+                try await socket.send(.string(request))
+            }
+            #expect(error as? GuestAgentAccessError == nil)
+        }
+    }
+
     @Test("Cancelling ends a connection that is still proving itself")
     func cancelsWhileOpening() async throws {
         // Nothing listens on the discard port, and the socket is cancelled before the refusal comes back.

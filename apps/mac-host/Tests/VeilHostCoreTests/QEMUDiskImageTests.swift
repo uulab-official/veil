@@ -378,8 +378,9 @@ struct QEMUDiskImageTests {
         _ = try await service.restoreSnapshot(named: "before-update")
         #expect(GuestAgentAccessStore.load(directory: agentAccess) == saved)
 
+        // Kept under the disk's place and under the disk file itself.
         let kept = agentAccess.appendingPathComponent("Snapshots", isDirectory: true)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: kept.path).count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: kept.path).count == 2)
         _ = try await service.deleteSnapshot(named: "before-update")
         #expect(try FileManager.default.contentsOfDirectory(atPath: kept.path).isEmpty)
 

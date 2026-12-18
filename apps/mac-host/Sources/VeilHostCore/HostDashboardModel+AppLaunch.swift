@@ -31,6 +31,8 @@ extension HostDashboardModel {
                     errorMessage: detail,
                     nextActions: nextActions
                 )
+            } else if let refusal = error as? GuestAgentAccessError {
+                agentDiagnostic = .refused(endpoint: Self.defaultAgentEndpoint, refusal: refusal)
             } else {
                 agentDiagnostic = AgentConnectionDiagnostic.unavailable(
                     endpoint: "configured Windows agent",

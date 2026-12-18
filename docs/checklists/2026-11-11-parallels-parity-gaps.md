@@ -845,11 +845,96 @@ until Windows is restarted; with one token for good that could not happen.
 
 Still open:
 
-- Until the agent of a boot has proved the key once, a peer that does not take up the challenge is treated
-  as an older agent. A boot whose agent never connected leaves that open while Windows is off.
+- ~~Until the agent of a boot has proved the key once, a peer that does not take up the challenge is treated
+  as an older agent. A boot whose agent never connected leaves that open while Windows is off.~~ Closed for
+  other accounts the same day; see below.
 - A snapshot's secrets are found by the disk's path and the snapshot's name. A disk file that is moved
   leaves its snapshots without them, and Windows loaded from one must then be restarted to be reached.
 - The connection is authenticated, not encrypted, and a proof is not bound to the bytes that follow it.
   Both would need the channel itself to be keyed (TLS with a pre-shared key, or a Unix socket).
 - `HostDashboardModel` size, Core Animation uploading each presented image in full, and the IME candidate
   window position.
+
+## Older agents only on this account's port, 2026-12-17
+
+- Until the agent of a boot had proved the key, whatever answered on 127.0.0.1:18444 without the challenge
+  was used as an older agent, and one that answered `401` was sent the token. While Windows was off,
+  another account could hold that port and be that peer. The host now takes either path only when a
+  process of its own account listens on the port (`LocalListenerOwner`; docs/protocol.md § Who may
+  connect). A Windows from before the challenge, which has no key at all, gets the same rule: on a port the
+  account does not hold, the host asks without the token and refuses an answer.
+- A Windows that could not start because a forwarded port was taken failed with QEMU's own line. The error
+  now names the port, and the process that holds it when it is this account's
+  (`VMRuntimeError.hostPortBusy`).
+
+Checked:
+
+- QEMU 11.1.3, headless, with `hostfwd=tcp:127.0.0.1:28444-:18444`: the lookup found that QEMU and nothing
+  else, in 14 ms, and nothing once it had exited.
+- The same QEMU with the port taken wrote
+  `Could not set up host forwarding rule 'tcp:127.0.0.1:28445-:18444'` and exited with status 1 after
+  0.08 s.
+- `NWListener` and plain sockets of the test process on 127.0.0.1, ::1, 0.0.0.0 and `::`.
+
+Not checked: a listener of a second Mac account. That the lookup does not find one follows from
+`proc_pidfdinfo` refusing other accounts' processes; no second account was used to try it. Not checked in
+the running app or with a Windows guest.
+
+Hibernation, left open in the section above: the QEMU Veil runs holds no `_S4` name at all (`strings -n 3`
+on Homebrew's and on the bundled `qemu-system-aarch64` 11.1.3 finds none of `_S3`, `_S4`, `_S5`; the x86
+binary holds all three), so the tables it gives Windows describe no S4 state. Whether Windows then offers
+hibernation is what `powercfg /a` in the guest shows
+([powercfg options](https://learn.microsoft.com/windows-hardware/design/device-experiences/powercfg-command-line-options));
+that has not been run.
+
+Still open:
+
+- ~~A snapshot's secrets are found by the disk's path and the snapshot's name; a moved disk file leaves its
+  snapshots without them.~~ Closed for a move within a volume the same day; see below.
+- The connection is authenticated, not encrypted, and a proof is not bound to the bytes that follow it.
+- The folder Windows shares is mounted by the user in Finder through `smb://127.0.0.1:18445`, and nothing
+  tells Finder whose listener that is.
+- `HostDashboardModel` size, Core Animation uploading each presented image in full, and the IME candidate
+  window position.
+
+## Refused connections explained, and snapshot secrets that follow the disk file, 2026-12-17
+
+- A connection Veil refused (`agentPortNotOwn`, `agentProofInvalid`, `agentStoppedProving`) was reported
+  with the steps for a Windows that cannot be reached: install the agent in Windows, repair its firewall
+  rule, check the port forward. Those send the user into Windows, and what answered may not be that
+  Windows. The diagnostic now carries steps for each refusal (`AgentConnectionDiagnostic.refused`): start
+  Windows from Veil in this account, or restart it from Veil, and for `localhost` in `VEIL_AGENT_URL`,
+  write `127.0.0.1`. It does not open the port again to probe it, since the port answered.
+- A snapshot's agent secrets were kept under the disk's path, so renaming or moving the disk file left a
+  loaded snapshot's agent out of reach until Windows restarted. They are now kept under the disk file as
+  well (volume UUID and file number) and looked up there first. The path still finds them after the file
+  is put back at its place from a copy, which is a different file.
+- `VMPortForwardRuleValidator` said the agent's channel is unauthenticated. Its comment now says what is
+  true since the key challenge; the rule it explains is unchanged.
+
+Checked: the new snapshot tests fail on the code before the change (the moved file is not found), and
+pass with it; a file moved within the temporary volume, a file replaced by a copy of itself, and another
+disk put where the first one was.
+
+Not checked in the running app: the launcher still shows a refused connection under the same headline as
+an unreachable one, with these steps below it.
+
+Still open:
+
+- A disk copied to another volume and opened from there is a different file at a different place, so its
+  snapshots' secrets are not found. What is kept under the place a disk left stays until a snapshot of the
+  same name is saved there.
+- The agent's host port is fixed (18444). A second Mac account cannot run Windows while the first does:
+  its start fails with `hostPortBusy`. Choosing a free port for each start needs every reader of the agent
+  address (about twenty places, the app's transport among them) to take it from the running Windows.
+- A wait for the agent keeps asking for its whole time after a refusal, although only a restart changes
+  the answer. Ending it early is not safe while a snapshot is being loaded, when a refusal can be brief.
+- The connection is authenticated, not encrypted. On 127.0.0.1 only root reads what passes, so this is
+  left as it is unless the agent is ever reached over a network.
+- The folder Windows shares is mounted by the user in Finder through `smb://127.0.0.1:18445`. The steps
+  Veil gives say to mount only while Windows runs with the forward in its plan, but the address is also
+  shown in the plan checks and by `shared-folder-status`, and a mount made while Windows is off goes to
+  whoever listens there. Veil does not mount it itself, so it has no place to look at the listener first.
+- `HostDashboardModel` size, Core Animation uploading each presented image in full, the IME candidate
+  window position, and the first-run copy that names "Prepare Review Evidence", which is now a developer
+  menu item.

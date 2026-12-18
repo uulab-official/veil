@@ -246,6 +246,9 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
     /// QEMU exited within moments of starting: it refused an argument, could not open a file, or found
     /// the disk in use. `detail` is the end of its output.
     case qemuExitedAtLaunch(status: Int32, detail: String)
+    /// QEMU could not listen on a port it forwards into Windows: something else on the Mac holds it.
+    /// `holder` names the process when it is this account's; another account's cannot be seen.
+    case hostPortBusy(port: Int, holder: String?)
     case resourceMutationRequiresStoppedRuntime
     case suspendNotSupported
     case restartInstallationRequiresUninstalledWindows
@@ -279,6 +282,12 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
             detail.isEmpty
                 ? "QEMU stopped right after starting (exit status \(status))."
                 : "QEMU stopped right after starting (exit status \(status)): \(detail)"
+        case let .hostPortBusy(port, holder):
+            if let holder {
+                "Windows could not start because port \(port) on this Mac is in use by \(holder). Quit it, then start Windows again."
+            } else {
+                "Windows could not start because port \(port) on this Mac is in use by another account or by macOS. It has to be freed there before Windows can start."
+            }
         case .resourceMutationRequiresStoppedRuntime:
             "Stop Windows before changing VM resources. Running, starting, or suspended sessions keep their disk and installer attachments locked."
         case .suspendNotSupported:

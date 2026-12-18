@@ -149,4 +149,81 @@ struct GuestAgentSnapshotAccessTests {
         GuestAgentAccessStore.snapshotChanged(.loadedWithMemory, tag: "..", diskPath: "/vm/Other.qcow2", directory: directory)
         #expect(GuestAgentAccessStore.load(directory: directory) == second)
     }
+
+    /// A disk file that exists, in a folder of its own beside `directory`.
+    private func diskFile(named name: String, beside directory: URL) throws -> URL {
+        let folder = directory.deletingLastPathComponent().appendingPathComponent("vm-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        try Data("disk".utf8).write(to: file)
+        return file
+    }
+
+    @Test("A snapshot's secrets are found again after its disk file is renamed or moved")
+    func followsADiskFileThatMoved() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let disk = try diskFile(named: "Windows.qcow2", beside: directory)
+        let first = try boot(directory)
+        GuestAgentAccessStore.snapshotChanged(.savedWithMemory, tag: "daily", diskPath: disk.path, directory: directory)
+        _ = try boot(directory)
+
+        let moved = try diskFile(named: "placeholder", beside: directory)
+            .deletingLastPathComponent().appendingPathComponent("Windows 11.qcow2")
+        try FileManager.default.moveItem(at: disk, to: moved)
+        GuestAgentAccessStore.snapshotChanged(.loadedWithMemory, tag: "daily", diskPath: moved.path, directory: directory)
+
+        #expect(GuestAgentAccessStore.load(directory: directory) == first)
+
+        // Deleting it from where it is now leaves nothing of it behind under the name of its new place or
+        // of the file; what is named after the place it left stays until a snapshot there replaces it.
+        GuestAgentAccessStore.snapshotChanged(.deleted, tag: "daily", diskPath: moved.path, directory: directory)
+        #expect(keptSnapshots(in: directory).count == 1)
+        _ = try boot(directory)
+        GuestAgentAccessStore.snapshotChanged(.loadedWithMemory, tag: "daily", diskPath: moved.path, directory: directory)
+        #expect(GuestAgentAccessStore.load(directory: directory) == nil)
+    }
+
+    @Test("A snapshot's secrets are found at the disk's place after the file is put back from a copy")
+    func followsADiskPutBackFromACopy() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let disk = try diskFile(named: "Windows.qcow2", beside: directory)
+        let first = try boot(directory)
+        GuestAgentAccessStore.snapshotChanged(.savedWithMemory, tag: "daily", diskPath: disk.path, directory: directory)
+        #expect(keptSnapshots(in: directory).count == 2)
+        _ = try boot(directory)
+
+        let copy = disk.deletingLastPathComponent().appendingPathComponent("copy")
+        try FileManager.default.copyItem(at: disk, to: copy)
+        let before = try #require(GuestAgentAccessStore.diskFileIdentity(atPath: disk.path))
+        try FileManager.default.removeItem(at: disk)
+        try FileManager.default.moveItem(at: copy, to: disk)
+        #expect(GuestAgentAccessStore.diskFileIdentity(atPath: disk.path) != before)
+
+        GuestAgentAccessStore.snapshotChanged(.loadedWithMemory, tag: "daily", diskPath: disk.path, directory: directory)
+        #expect(GuestAgentAccessStore.load(directory: directory) == first)
+    }
+
+    @Test("The disk file says more than its place: another disk where this one was keeps its own")
+    func prefersTheFileOverItsPlace() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let place = try diskFile(named: "Windows.qcow2", beside: directory)
+        let first = try boot(directory)
+        GuestAgentAccessStore.snapshotChanged(.savedWithMemory, tag: "daily", diskPath: place.path, directory: directory)
+
+        // The first disk moves away, and another takes its place and its snapshot name.
+        let away = place.deletingLastPathComponent().appendingPathComponent("First.qcow2")
+        try FileManager.default.moveItem(at: place, to: away)
+        try Data("another disk".utf8).write(to: place)
+        let second = try boot(directory)
+        GuestAgentAccessStore.snapshotChanged(.savedWithMemory, tag: "daily", diskPath: place.path, directory: directory)
+        _ = try boot(directory)
+
+        GuestAgentAccessStore.snapshotChanged(.loadedWithMemory, tag: "daily", diskPath: away.path, directory: directory)
+        #expect(GuestAgentAccessStore.load(directory: directory) == first)
+        GuestAgentAccessStore.snapshotChanged(.loadedWithMemory, tag: "daily", diskPath: place.path, directory: directory)
+        #expect(GuestAgentAccessStore.load(directory: directory) == second)
+    }
 }
