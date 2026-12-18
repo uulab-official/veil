@@ -35,10 +35,10 @@ extension VeilVMControl {
     }
 
     static func guestAgentWaitReport(waitSeconds: Int) async -> AgentConnectionWaitReport {
-        let endpoint = ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
-        let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+        let endpoint = GuestAgentEndpoint.current()
         let client = VeilHostClient(
-            transport: URLSessionWebSocketTransport(url: url, requestTimeout: 3)
+            // Asked for each try: a Windows that starts during the wait is reached where it started.
+            transport: URLSessionWebSocketTransport(address: .runningWindows, requestTimeout: 3)
         )
         return await client.waitForAgentConnection(
             endpoint: endpoint,
@@ -482,7 +482,7 @@ extension VeilVMControl {
         var guestError: String?
         if capability.isSupported, snapshot.state == .running {
             let endpoint = HostDashboardModel.defaultAgentEndpoint
-            let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+            let url = GuestAgentEndpoint.url(for: endpoint)
             let client = VeilHostClient(transport: URLSessionWebSocketTransport(url: url))
             do {
                 if prepare {

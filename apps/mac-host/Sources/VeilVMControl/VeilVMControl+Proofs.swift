@@ -8,8 +8,8 @@ import VeilHostCore
 
 extension VeilVMControl {
     static func proveAppWindow(json: Bool, appId: String, waitSeconds: Int, outputPath: String?) async throws {
-        let endpoint = ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
-        let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+        let endpoint = GuestAgentEndpoint.current()
+        let url = GuestAgentEndpoint.url(for: endpoint)
         let boundedWaitSeconds = min(max(waitSeconds, 1), 60)
         let transport = URLSessionWebSocketTransport(url: url)
         let client = VeilHostClient(transport: transport)
@@ -47,8 +47,8 @@ extension VeilVMControl {
     }
 
     static func proveCoherence(json: Bool, appId: String, waitSeconds: Int, outputPath: String?) async throws {
-        let endpoint = ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
-        let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+        let endpoint = GuestAgentEndpoint.current()
+        let url = GuestAgentEndpoint.url(for: endpoint)
         let boundedWaitSeconds = min(max(waitSeconds, 1), 60)
         let transport = URLSessionWebSocketTransport(url: url)
         let client = VeilHostClient(transport: transport)
@@ -91,8 +91,8 @@ extension VeilVMControl {
     }
 
     static func proveMVP(json: Bool, appId: String, waitSeconds: Int, outputPath: String?, requireProved: Bool) async throws {
-        let endpoint = ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
-        let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+        let endpoint = GuestAgentEndpoint.current()
+        let url = GuestAgentEndpoint.url(for: endpoint)
         let boundedWaitSeconds = min(max(waitSeconds, 0), 300)
         let transport = URLSessionWebSocketTransport(url: url)
         let client = VeilHostClient(transport: transport)
@@ -146,8 +146,8 @@ extension VeilVMControl {
         outputPath: String?,
         requireProved: Bool
     ) async throws {
-        let endpoint = ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
-        let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+        let endpoint = GuestAgentEndpoint.current()
+        let url = GuestAgentEndpoint.url(for: endpoint)
         let boundedWaitSeconds = min(max(waitSeconds, 0), 300)
         let transport = URLSessionWebSocketTransport(url: url)
         let client = VeilHostClient(transport: transport)
@@ -205,8 +205,8 @@ extension VeilVMControl {
         requireComplete: Bool,
         shouldPrint: Bool = true
     ) async throws -> WindowsMultiAppProofReport {
-        let endpoint = ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
-        let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+        let endpoint = GuestAgentEndpoint.current()
+        let url = GuestAgentEndpoint.url(for: endpoint)
         let boundedWaitSeconds = min(max(waitSeconds, 1), 60)
         let targetAppIds = orderedUniqueAppIds(appIds)
         guard !targetAppIds.isEmpty else {

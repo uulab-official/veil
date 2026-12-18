@@ -29,13 +29,12 @@ extension VeilHostShellApp {
         guard agentConnectionPlan.isAvailable,
               frameChannelTask == nil,
               model.health?.capabilities.binaryFrameChannel == true,
-              let url = URLSessionFrameChannel.frameChannelURL(
-                  agentEndpoint: agentConnectionPlan.endpoint
-              ) else {
+              let agent = agentConnectionPlan.address,
+              URLSessionFrameChannel.frameChannelURL(agentEndpoint: agentURLString) != nil else {
             return
         }
 
-        let channel = URLSessionFrameChannel(url: url)
+        let channel = URLSessionFrameChannel(agent: agent)
         frameChannelTask = Task { @MainActor in
             // Each window is presented once per run of tiles that arrived together, not once per tile.
             let presentations = CoalescedMainActorFlush<String> { windowId in

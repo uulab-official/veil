@@ -9,9 +9,10 @@ enum AppGuestAgentTransport: String, Equatable {
 
 struct AppGuestAgentConnectionPlan: Equatable {
     static let environmentKey = "VEIL_AGENT_URL"
-    static let qemuLoopbackEndpoint = "ws://127.0.0.1:18444"
+    static let qemuLoopbackEndpoint = GuestAgentEndpoint.standard
 
     var transport: AppGuestAgentTransport
+    /// As resolved when Veil opened. For the QEMU forward, ``currentEndpoint`` is where connections go.
     var endpoint: String
     var endpointURL: URL?
     var detail: String
@@ -19,6 +20,26 @@ struct AppGuestAgentConnectionPlan: Equatable {
 
     var isAvailable: Bool {
         endpointURL != nil && transport != .unavailable
+    }
+
+    /// Where connections go now. QEMU forwards the agent from the port the running Windows was started
+    /// with, which is another one than 18444 when a second account on the Mac held that; see
+    /// `GuestAgentEndpoint`.
+    var currentEndpoint: String {
+        transport == .qemuLoopback ? GuestAgentEndpoint.current() : endpoint
+    }
+
+    /// Asked for each new connection, so Veil follows a Windows that started on another host port.
+    var address: GuestAgentAddress? {
+        switch transport {
+        case .qemuLoopback: .runningWindows
+        case .explicitWebSocket: endpointURL.map(GuestAgentAddress.fixed)
+        case .unavailable: nil
+        }
+    }
+
+    func makeTransport() -> URLSessionWebSocketTransport? {
+        address.map { URLSessionWebSocketTransport(address: $0) }
     }
 
     static func resolve(
@@ -51,7 +72,7 @@ struct AppGuestAgentConnectionPlan: Equatable {
             return AppGuestAgentConnectionPlan(
                 transport: .qemuLoopback,
                 endpoint: qemuLoopbackEndpoint,
-                endpointURL: URL(string: qemuLoopbackEndpoint),
+                endpointURL: GuestAgentEndpoint.standardURL,
                 detail: "QEMU forwards the Windows guest agent to a loopback-only macOS endpoint.",
                 nextActions: []
             )

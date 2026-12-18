@@ -460,11 +460,11 @@ extension VeilVMControl {
             return DemoHostDashboardService()
         }
 
-        let endpoint = ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
-        let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+        let endpoint = GuestAgentEndpoint.current()
         return FallbackHostDashboardService(
             primary: VeilHostClient(
-                transport: URLSessionWebSocketTransport(url: url)
+                // Asked for each connection: a command that starts Windows reaches it where it started.
+                transport: URLSessionWebSocketTransport(address: .runningWindows)
             ),
             fallback: DemoHostDashboardService(),
             primaryEndpointDescription: endpoint
