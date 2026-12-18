@@ -73,6 +73,7 @@ struct GuestAgentEndpointTests {
 
         let port = try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(
             for: plan,
+            windowsOfThisAccount: { nil },
             isHostPortFree: { _ in true },
             emulatorOfThisAccount: { _ in Issue.record("not asked while the port is free"); return nil },
             freeHostPort: { Issue.record("not asked while the port is free"); return nil }
@@ -90,6 +91,7 @@ struct GuestAgentEndpointTests {
 
         let port = try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(
             for: plan,
+            windowsOfThisAccount: { nil },
             isHostPortFree: { $0 == 50_002 },
             emulatorOfThisAccount: { _ in nil },
             freeHostPort: { offered.isEmpty ? nil : offered.removeFirst() }
@@ -98,16 +100,77 @@ struct GuestAgentEndpointTests {
         #expect(port == 50_002)
     }
 
-    @Test("a port this account's own Windows holds refuses the start")
-    func refusesBesideThisAccountsWindows() {
+    @Test("a Windows this account runs on a chosen port refuses the start although the usual port is free")
+    func refusesBesideThisAccountsWindowsOnAnotherPort() {
+        let plan = Self.plan(arguments: ["-netdev", Self.netdev])
+
+        #expect(throws: VMRuntimeError.windowsAlreadyRunning(holder: "qemu-system-aarch64 (process 412)")) {
+            _ = try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(
+                for: plan,
+                windowsOfThisAccount: { "qemu-system-aarch64 (process 412)" },
+                isHostPortFree: { _ in true },
+                emulatorOfThisAccount: { _ in nil },
+                freeHostPort: { Issue.record("no port beside this account's own Windows"); return 50_001 }
+            )
+        }
+    }
+
+    @Test("a Windows this account runs refuses the start while another account still holds the usual port")
+    func refusesBesideThisAccountsWindowsAndAnotherAccounts() {
+        let plan = Self.plan(arguments: ["-netdev", Self.netdev])
+
+        #expect(throws: VMRuntimeError.windowsAlreadyRunning(holder: "qemu-system-aarch64 (process 412)")) {
+            _ = try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(
+                for: plan,
+                windowsOfThisAccount: { "qemu-system-aarch64 (process 412)" },
+                isHostPortFree: { $0 != 18_444 },
+                emulatorOfThisAccount: { _ in nil },
+                freeHostPort: { Issue.record("no port beside this account's own Windows"); return 50_001 }
+            )
+        }
+    }
+
+    @Test("a Windows of this account is told by the agent forward its QEMU was started with")
+    func findsWindowsByItsForward() {
+        let commands: [Int32: String] = [
+            // Forwards a port, but not to the agent: not a Windows of Veil's.
+            410: "/opt/qemu/bin/qemu-system-aarch64 -netdev user,id=n,hostfwd=tcp:127.0.0.1:18444-:22",
+            412: "/Applications/Veil.app/Contents/Resources/qemu/bin/qemu-system-aarch64 -machine virt "
+                + "-netdev user,id=net0,hostfwd=tcp:127.0.0.1:51234-:18444,hostfwd=tcp:127.0.0.1:18445-:445 -display none",
+        ]
+
+        let found = QEMUVMRuntimeBooter.windowsProcessOfThisAccount(
+            // 411 ended before it was asked about.
+            emulators: { [410, 411, 412] },
+            commandLine: { commands[$0] }
+        )
+
+        #expect(found == 412)
+    }
+
+    @Test("no QEMU, and none that forwards to the agent, is no Windows of this account")
+    func findsNoWindowsWithoutAForward() {
+        #expect(QEMUVMRuntimeBooter.windowsProcessOfThisAccount(emulators: { [] }, commandLine: { _ in
+            Issue.record("nothing to ask about")
+            return nil
+        }) == nil)
+        #expect(QEMUVMRuntimeBooter.windowsProcessOfThisAccount(
+            emulators: { [410] },
+            commandLine: { _ in "qemu-system-aarch64 -netdev user,id=n,hostfwd=tcp:127.0.0.1:18444-:22" }
+        ) == nil)
+    }
+
+    @Test("a port held by a QEMU of this account that is no Windows refuses the start")
+    func refusesBesideThisAccountsOtherEmulator() {
         let plan = Self.plan(arguments: ["-netdev", Self.netdev])
 
         #expect(throws: VMRuntimeError.hostPortBusy(port: 18_444, holder: "qemu-system-aarch64 (process 412)")) {
             _ = try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(
                 for: plan,
+                windowsOfThisAccount: { nil },
                 isHostPortFree: { _ in false },
                 emulatorOfThisAccount: { $0 == 18_444 ? "qemu-system-aarch64 (process 412)" : nil },
-                freeHostPort: { Issue.record("no other port beside this account's own Windows"); return 50_001 }
+                freeHostPort: { Issue.record("no other port beside this account's own QEMU"); return 50_001 }
             )
         }
     }
@@ -119,6 +182,7 @@ struct GuestAgentEndpointTests {
         #expect(throws: VMRuntimeError.hostPortBusy(port: 18_444, holder: nil)) {
             _ = try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(
                 for: plan,
+                windowsOfThisAccount: { nil },
                 isHostPortFree: { _ in false },
                 emulatorOfThisAccount: { _ in nil },
                 freeHostPort: { nil }
@@ -130,6 +194,7 @@ struct GuestAgentEndpointTests {
     func choosesNothingWithoutAForward() throws {
         let port = try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(
             for: Self.plan(arguments: ["-netdev", "user,id=net0"]),
+            windowsOfThisAccount: { nil },
             isHostPortFree: { _ in false },
             emulatorOfThisAccount: { _ in nil },
             freeHostPort: { 50_001 }
@@ -172,7 +237,14 @@ struct GuestAgentEndpointTests {
         // This test process holds it, and it is not an emulator.
         #expect(LocalListenerOwner.emulatorDescription(loopbackPort: held.port) == nil)
 
-        let chosen = try #require(try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(for: plan))
+        let chosen = try #require(try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(
+            for: plan,
+            // Not asked of this Mac: a Windows running here would refuse the start.
+            windowsOfThisAccount: { nil },
+            isHostPortFree: LocalQEMUWindowsBootPlanFactory.isLoopbackPortFree,
+            emulatorOfThisAccount: LocalListenerOwner.emulatorDescription(loopbackPort:),
+            freeHostPort: QEMUVMRuntimeBooter.freeLoopbackPort
+        ))
 
         #expect(chosen != held.port)
         #expect(LocalQEMUWindowsBootPlanFactory.isLoopbackPortFree(chosen))

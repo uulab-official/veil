@@ -121,7 +121,12 @@ public enum LocalListenerOwner {
         return length > 0 ? String(decoding: name.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : ""
     }
 
-    private static func description(ofProcess pid: pid_t) -> String {
+    /// This account's processes whose name starts with `prefix`, whatever they listen on.
+    static func ownProcessIDs(namedWithPrefix prefix: String) -> [pid_t] {
+        ownProcessIDs().filter { name(ofProcess: $0).hasPrefix(prefix) }
+    }
+
+    static func description(ofProcess pid: pid_t) -> String {
         let text = name(ofProcess: pid)
         return text.isEmpty ? "process \(pid)" : "\(text) (process \(pid))"
     }

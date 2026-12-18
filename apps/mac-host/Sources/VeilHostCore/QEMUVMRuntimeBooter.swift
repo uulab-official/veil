@@ -381,14 +381,17 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
 
     /// The host port this start forwards to the agent, or nil for a plan that forwards none.
     ///
-    /// The planned port (18444) unless it is taken. Taken by a QEMU of this account, the start is refused
-    /// as before: that is a Windows this account already runs, and an account has one set of agent secrets,
-    /// which a second Windows beside it would replace. Taken by anything else (another account's Windows,
-    /// which this account can neither see nor stop, or some other program), the start gets a free port, and
-    /// the launch record says which so that connections follow; see ``GuestAgentEndpoint``.
+    /// Refused while this account already runs a Windows, on whatever port that one is reached: an account
+    /// has one set of agent secrets, which a second Windows beside the first would replace.
+    ///
+    /// Otherwise the planned port (18444) unless it is taken. Taken by a QEMU of this account that is not
+    /// such a Windows, the start is refused with that QEMU named. Taken by anything else (another account's
+    /// Windows, which this account can neither see nor stop, or some other program), the start gets a free
+    /// port, and the launch record says which so that connections follow; see ``GuestAgentEndpoint``.
     public static func chooseGuestAgentHostPort(for plan: QEMUWindowsBootPlan) throws -> Int? {
         try chooseGuestAgentHostPort(
             for: plan,
+            windowsOfThisAccount: { windowsOfThisAccount() },
             isHostPortFree: LocalQEMUWindowsBootPlanFactory.isLoopbackPortFree,
             emulatorOfThisAccount: LocalListenerOwner.emulatorDescription(loopbackPort:),
             freeHostPort: freeLoopbackPort
@@ -397,12 +400,18 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
 
     static func chooseGuestAgentHostPort(
         for plan: QEMUWindowsBootPlan,
+        windowsOfThisAccount: () -> String?,
         isHostPortFree: (Int) -> Bool,
         emulatorOfThisAccount: (Int) -> String?,
         freeHostPort: () -> Int?
     ) throws -> Int? {
         guard let planned = QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: plan.arguments) else {
             return nil
+        }
+        // Asked before the port and whatever the port: a Windows that started beside another account's is
+        // not on the planned port, and that port can have been freed since.
+        if let running = windowsOfThisAccount() {
+            throw VMRuntimeError.windowsAlreadyRunning(holder: running)
         }
         if isHostPortFree(planned) {
             return planned
@@ -418,6 +427,30 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             }
         }
         throw VMRuntimeError.hostPortBusy(port: planned, holder: nil)
+    }
+
+    /// The QEMU of a Windows this account already runs, named for a message, or nil when it runs none.
+    static func windowsOfThisAccount() -> String? {
+        windowsProcessOfThisAccount(
+            emulators: { LocalListenerOwner.ownProcessIDs(namedWithPrefix: "qemu-system-") },
+            commandLine: LocalVMRuntimeService.processCommandLine
+        ).map(LocalListenerOwner.description(ofProcess:))
+    }
+
+    /// The first of `emulators` that was started with a forward to the agent's port in Windows. Told by
+    /// what the process was started with and not by a port it listens on, which differs from start to
+    /// start. A QEMU of this account that forwards nothing to the agent is not a Windows of Veil's.
+    static func windowsProcessOfThisAccount(
+        emulators: () -> [Int32],
+        commandLine: (Int32) -> String?
+    ) -> Int32? {
+        emulators().first { pid in
+            guard let command = commandLine(pid) else {
+                return false
+            }
+            let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+            return QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: words) != nil
+        }
     }
 
     /// A port of 127.0.0.1 nothing listens on, as the system hands one out. Free when asked: another
