@@ -951,8 +951,14 @@ Now:
 - A start keeps 18444 when it is free. When it is held by something this account does not run, the start
   forwards a free port of 127.0.0.1 instead (`QEMUVMRuntimeBooter.chooseGuestAgentHostPort`). The choice is
   made before the TPM emulator starts, so a refused start leaves nothing running.
-- Held by a QEMU of this account, the start is refused as before, with that QEMU named. An account has one
-  set of agent secrets, and a second Windows beside the first would replace them.
+- While this account already runs a Windows, a start is refused with that Windows' QEMU named
+  (`windowsAlreadyRunning`). An account has one set of agent secrets, and a second Windows beside the first
+  would replace them. The check does not go by the planned port (review of PR #5): a Windows that started
+  beside another account's is on a chosen port, and 18444 can have been freed since. It reads what this
+  account's `qemu-system-*` processes were started with and looks for a forward to the agent
+  (`QEMUVMRuntimeBooter.windowsOfThisAccount`).
+- A QEMU of this account that is no such Windows and holds the planned port refuses the start as a busy
+  port, with that QEMU named.
 - The port is read back from the launch record of the start (`GuestAgentEndpoint`), at most once a second.
   `VEIL_AGENT_URL` still wins.
 - The app's transport and frame channel ask for the address with each connection (`GuestAgentAddress`), so
@@ -972,6 +978,10 @@ Checked:
   be bound.
 - Headless QEMU 11.1.3 forwarding a spare port (28444): named as `qemu-system-aarch64 (process N)` in
   17 ms and the start refused; treated as another account's, the same port gave a free one.
+- Two headless QEMUs, one forwarding 28444 to the agent's port and one forwarding 28446 to port 22, beside
+  two Android emulators (`qemu-system-aarch64-headless`) that happened to run: only the first was taken
+  for a Windows, in 91 ms, and a start planned on a free port (28450) was refused with it named.
+- With the account check taken out, the two tests for it fail.
 
 Not checked:
 
@@ -987,3 +997,5 @@ Still open:
   machine instead of per account.
 - A port chosen as free can be taken before QEMU binds it. That start fails with `hostPortBusy` for the
   chosen port and the next one chooses again.
+- Two starts of one account at the same moment, while another account holds 18444, each find no Windows
+  yet and each take a free port. On 18444 QEMU's own bind still lets only one through.
