@@ -11,6 +11,13 @@ Frame payloads: separate stream or base64 only for early harness spikes
 
 The protocol must remain testable without a real VM. Every stable message should have a fixture in `harness/protocol-fixtures`.
 
+Where the host connects:
+
+- QEMU forwards a port of `127.0.0.1` on the Mac to the agent's port in Windows, which is always 18444.
+- The host port is 18444 too, unless something the Mac account does not run held it when Windows started: another account's Windows, in practice. That start forwards a free port instead (`hostfwd=tcp:127.0.0.1:<port>-:18444`), and its launch record (`qemu-launch-latest.json`) is the one place the port is written.
+- The app, `veil-vmctl` and `veil-host-probe` ask `GuestAgentEndpoint.current()`: `VEIL_AGENT_URL` when it is set, otherwise the forward in the latest launch record of the selected machine, otherwise `ws://127.0.0.1:18444`. A connection asks when it is opened, so one opened after Windows started again goes to the port of that start.
+- A start is still refused, with the holder named, when the port is held by a QEMU of the same account. An account keeps one set of agent secrets, which a second Windows beside the first would replace.
+
 Who may connect:
 
 - QEMU forwards the agent's port to `127.0.0.1` on the Mac, where a page open in any web browser can try to open a WebSocket to it.
