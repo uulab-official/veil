@@ -5,8 +5,9 @@ import Observation
 @MainActor
 @Observable
 public final class HostDashboardModel {
+    /// Where the agent is reached now; see ``GuestAgentEndpoint``. Not always port 18444.
     nonisolated public static var defaultAgentEndpoint: String {
-        ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
+        GuestAgentEndpoint.current()
     }
 
     public internal(set) var phase: HostDashboardPhase = .idle

@@ -97,10 +97,19 @@ public struct JSONQEMULaunchRecordStore: QEMULaunchRecordStore {
     /// A nil directory follows the selected library machine's diagnostics folder.
     public init(
         directory: URL? = nil,
-        fileName: String = "qemu-launch-latest.json"
+        fileName: String = JSONQEMULaunchRecordStore.latestFileName
     ) {
         self.fixedDirectory = directory
         self.fileName = fileName
+    }
+
+    public static let latestFileName = "qemu-launch-latest.json"
+
+    /// The latest launch record of the selected library machine.
+    public static var defaultLatestRecordURL: URL {
+        QEMUVMRuntimeBooter.defaultDiagnosticsDirectory()
+            .appendingPathComponent("QEMU Launch", isDirectory: true)
+            .appendingPathComponent(latestFileName)
     }
 
     private var directory: URL {
@@ -136,6 +145,7 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
     private let qmpControl: any QEMUQMPControlling
     private let agentAccessDirectory: URL
     private let runLockDirectory: URL
+    private let agentHostPortChooser: @Sendable (QEMUWindowsBootPlan) throws -> Int?
     private var process: Process?
     private var monitorSocketURL: URL?
     private var qmpSocketURL: URL?
@@ -154,11 +164,15 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         suspensionRecordStore: (any VMSuspensionRecordStore)? = nil,
         qmpControl: any QEMUQMPControlling = QEMUQMPClient(),
         agentAccessDirectory: URL = GuestAgentAccessStore.defaultDirectoryURL,
-        runLockDirectory: URL = VMDiskRunLock.defaultDirectory
+        runLockDirectory: URL = VMDiskRunLock.defaultDirectory,
+        agentHostPortChooser: @escaping @Sendable (QEMUWindowsBootPlan) throws -> Int? = {
+            try QEMUVMRuntimeBooter.chooseGuestAgentHostPort(for: $0)
+        }
     ) {
         self.fixedDiagnosticsDirectory = diagnosticsDirectory
         self.agentAccessDirectory = agentAccessDirectory
         self.runLockDirectory = runLockDirectory
+        self.agentHostPortChooser = agentHostPortChooser
         self.planBuilder = planBuilder
         self.tpmEmulatorRunner = tpmEmulatorRunner
         self.tpmEmulatorStopper = tpmEmulatorStopper
@@ -238,8 +252,8 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             }
         }
         let tokenArguments = agentBoot?.smbiosArguments ?? []
-        let plan = try planBuilder(profile)
-        let readiness = QEMUWindowsReadinessDoctor().makeReport(profile: profile, plan: plan)
+        let builtPlan = try planBuilder(profile)
+        let readiness = QEMUWindowsReadinessDoctor().makeReport(profile: profile, plan: builtPlan)
         guard readiness.overallState == .ready else {
             throw VMRuntimeError.qemuNotReady(readiness.nextActions.joined(separator: " "))
         }
@@ -270,6 +284,8 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
             }
             runLockArguments = try VMDiskRunLock.qemuArguments(forVirtualDiskPath: diskPath, directory: runLockDirectory)
         }
+        // Settled before the TPM emulator starts, so a start refused over the port leaves nothing running.
+        let plan = try forwardingAgentFromAFreePort(builtPlan)
         try tpmEmulatorRunner(plan)
 
         let process = Process()
@@ -350,6 +366,127 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         }
         scheduleConsoleScreenshotCapture(monitorSocketURL: monitorSocketURL, imageURL: consoleScreenshotURL)
         return .running
+    }
+
+    private func forwardingAgentFromAFreePort(_ plan: QEMUWindowsBootPlan) throws -> QEMUWindowsBootPlan {
+        guard let port = try agentHostPortChooser(plan) else {
+            return plan
+        }
+        let moved = plan.forwardingGuestAgent(fromHostPort: port)
+        if moved != plan {
+            VeilLog.runtime.notice("The agent's usual host port is held by another account; forwarding it from port \(port, privacy: .public) for this start.")
+        }
+        return moved
+    }
+
+    /// The host port this start forwards to the agent, or nil for a plan that forwards none.
+    ///
+    /// Refused while this account already runs a Windows, on whatever port that one is reached: an account
+    /// has one set of agent secrets, which a second Windows beside the first would replace.
+    ///
+    /// Otherwise the planned port (18444) unless it is taken. Taken by a QEMU of this account that is not
+    /// such a Windows, the start is refused with that QEMU named. Taken by anything else (another account's
+    /// Windows, which this account can neither see nor stop, or some other program), the start gets a free
+    /// port, and the launch record says which so that connections follow; see ``GuestAgentEndpoint``.
+    public static func chooseGuestAgentHostPort(for plan: QEMUWindowsBootPlan) throws -> Int? {
+        try chooseGuestAgentHostPort(
+            for: plan,
+            windowsOfThisAccount: { windowsOfThisAccount() },
+            isHostPortFree: LocalQEMUWindowsBootPlanFactory.isLoopbackPortFree,
+            emulatorOfThisAccount: LocalListenerOwner.emulatorDescription(loopbackPort:),
+            freeHostPort: freeLoopbackPort
+        )
+    }
+
+    static func chooseGuestAgentHostPort(
+        for plan: QEMUWindowsBootPlan,
+        windowsOfThisAccount: () -> String?,
+        isHostPortFree: (Int) -> Bool,
+        emulatorOfThisAccount: (Int) -> String?,
+        freeHostPort: () -> Int?
+    ) throws -> Int? {
+        guard let planned = QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: plan.arguments) else {
+            return nil
+        }
+        // Asked before the port and whatever the port: a Windows that started beside another account's is
+        // not on the planned port, and that port can have been freed since.
+        if let running = windowsOfThisAccount() {
+            throw VMRuntimeError.windowsAlreadyRunning(holder: running)
+        }
+        if isHostPortFree(planned) {
+            return planned
+        }
+        if let emulator = emulatorOfThisAccount(planned) {
+            throw VMRuntimeError.hostPortBusy(port: planned, holder: emulator)
+        }
+        // Not one the plan forwards for something else: QEMU binds those only after this choice.
+        let forwarded = QEMUWindowsBootPlanner.forwardedHostPorts(inArguments: plan.arguments)
+        for _ in 0 ..< 8 {
+            if let port = freeHostPort(), !forwarded.contains(port), isHostPortFree(port) {
+                return port
+            }
+        }
+        throw VMRuntimeError.hostPortBusy(port: planned, holder: nil)
+    }
+
+    /// The QEMU of a Windows this account already runs, named for a message, or nil when it runs none.
+    static func windowsOfThisAccount() -> String? {
+        windowsProcessOfThisAccount(
+            emulators: { LocalListenerOwner.ownProcessIDs(namedWithPrefix: "qemu-system-") },
+            commandLine: LocalVMRuntimeService.processCommandLine
+        ).map(LocalListenerOwner.description(ofProcess:))
+    }
+
+    /// The first of `emulators` that was started with a forward to the agent's port in Windows. Told by
+    /// what the process was started with and not by a port it listens on, which differs from start to
+    /// start. A QEMU of this account that forwards nothing to the agent is not a Windows of Veil's.
+    static func windowsProcessOfThisAccount(
+        emulators: () -> [Int32],
+        commandLine: (Int32) -> String?
+    ) -> Int32? {
+        emulators().first { pid in
+            guard let command = commandLine(pid) else {
+                return false
+            }
+            let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+            return QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: words) != nil
+        }
+    }
+
+    /// A port of 127.0.0.1 nothing listens on, as the system hands one out. Free when asked: another
+    /// program can take it before QEMU does, and that start then fails with `hostPortBusy`.
+    public static func freeLoopbackPort() -> Int? {
+        let descriptor = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard descriptor >= 0 else {
+            return nil
+        }
+        defer { close(descriptor) }
+
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr(QEMUWindowsSharedFolderTransport.hostForwardAddress)
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else {
+            return nil
+        }
+        var assigned = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &assigned) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(descriptor, $0, &length)
+            }
+        }
+        guard named == 0 else {
+            return nil
+        }
+        let port = Int(UInt16(bigEndian: assigned.sin_port))
+        return port > 0 ? port : nil
     }
 
     /// The secrets this boot hands Windows. A Windows started without them has an agent that any account on
@@ -725,7 +862,8 @@ public final class QEMUVMRuntimeBooter: VMRuntimeBooting, @unchecked Sendable {
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(record)
         try data.write(to: directory.appendingPathComponent("qemu-launch-\(stamp).json"), options: .atomic)
-        try data.write(to: directory.appendingPathComponent("qemu-launch-latest.json"), options: .atomic)
+        try data.write(to: directory.appendingPathComponent(JSONQEMULaunchRecordStore.latestFileName), options: .atomic)
+        GuestAgentEndpoint.launchRecordChanged()
     }
 
     private static func timestamp() -> String {

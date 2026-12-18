@@ -101,12 +101,33 @@ public enum LocalListenerOwner {
     /// This account's process listening on a port, named for a message: `qemu-system-aarch64 (process 412)`.
     /// Nil when no process of this account listens there.
     static func holderDescription(port: UInt16, reaching address: [UInt8]) -> String? {
-        guard let pid = listenerPIDs(port: port, reaching: address).first else {
+        listenerPIDs(port: port, reaching: address).first.map(description(ofProcess:))
+    }
+
+    /// This account's QEMU listening on a port of 127.0.0.1, named for a message. Nil when no process of
+    /// this account listens there, and when the one that does is not a QEMU.
+    static func emulatorDescription(loopbackPort port: Int) -> String? {
+        guard let port = UInt16(exactly: port) else {
             return nil
         }
+        return listenerPIDs(port: port, reaching: [127, 0, 0, 1])
+            .first { name(ofProcess: $0).hasPrefix("qemu-system-") }
+            .map(description(ofProcess:))
+    }
+
+    static func name(ofProcess pid: pid_t) -> String {
         var name = [CChar](repeating: 0, count: 256)
         let length = proc_name(pid, &name, UInt32(name.count))
-        let text = length > 0 ? String(decoding: name.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : ""
+        return length > 0 ? String(decoding: name.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : ""
+    }
+
+    /// This account's processes whose name starts with `prefix`, whatever they listen on.
+    static func ownProcessIDs(namedWithPrefix prefix: String) -> [pid_t] {
+        ownProcessIDs().filter { name(ofProcess: $0).hasPrefix(prefix) }
+    }
+
+    static func description(ofProcess pid: pid_t) -> String {
+        let text = name(ofProcess: pid)
         return text.isEmpty ? "process \(pid)" : "\(text) (process \(pid))"
     }
 

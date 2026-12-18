@@ -1,7 +1,7 @@
 import Foundation
 import VeilHostCore
 
-let rawURL = ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
+let rawURL = GuestAgentEndpoint.current()
 let arguments = Array(ProcessInfo.processInfo.arguments.dropFirst())
 
 guard let url = URL(string: rawURL) else {
@@ -51,7 +51,8 @@ func printUsage() {
       --launch-notepad-frame
                         Launch Notepad, subscribe to its HWND stream, and wait for the first PNG frame.
 
-    Set VEIL_AGENT_URL to override the endpoint. Default: ws://127.0.0.1:18444
+    Set VEIL_AGENT_URL to override the endpoint. Default: the port the running Windows was started
+    with, which is \(GuestAgentEndpoint.standard) unless another account held it.
 
     """.utf8))
 }

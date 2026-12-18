@@ -827,7 +827,9 @@ polls `VEIL_AGENT_URL` or `ws://127.0.0.1:18444` for `agent.health.response`
 without starting, stopping, or mutating the VM.
 
 For the QEMU/HVF path, `ws://127.0.0.1:18444` is the macOS side of
-`hostfwd=tcp:127.0.0.1:18444-:18444`. The Windows agent itself listens inside the guest
+`hostfwd=tcp:127.0.0.1:18444-:18444`. A start that found 18444 held by another account
+of the Mac forwards a free host port instead; the commands read it from that start's
+launch record, and the endpoint they print is the one they used. The Windows agent itself listens inside the guest
 on `0.0.0.0:18444`; a guest-local `127.0.0.1` probe only proves the process is
 running inside Windows, not that the macOS host has completed the forwarding
 proof.

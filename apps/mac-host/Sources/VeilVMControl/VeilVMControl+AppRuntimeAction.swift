@@ -21,7 +21,7 @@ extension VeilVMControl {
     ) async throws {
         let endpoint = demo
             ? "demo"
-            : ProcessInfo.processInfo.environment["VEIL_AGENT_URL"] ?? "ws://127.0.0.1:18444"
+            : GuestAgentEndpoint.current()
         let service = appRuntimeStatusService(demo: demo)
         let model = HostDashboardModel(service: service)
         await model.loadRestoreIntent()
@@ -289,7 +289,7 @@ extension VeilVMControl {
                 )
             } else {
                 do {
-                    let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+                    let url = GuestAgentEndpoint.url(for: endpoint)
                     let client = VeilHostClient(transport: URLSessionWebSocketTransport(url: url))
                     let response = try await client.requestWindowsNotificationListenerConsent()
                     notificationConsent = AppRuntimeNotificationConsent(
@@ -473,7 +473,7 @@ extension VeilVMControl {
             )
             if currentStatus.notificationBridge.canReceiveNotifications,
                currentStatus.notificationBridge.recommendedAction == "run-notification-proof" {
-                let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+                let url = GuestAgentEndpoint.url(for: endpoint)
                 let transport = URLSessionWebSocketTransport(url: url)
                 let client = VeilHostClient(transport: transport)
                 notificationProof = await client.proveWindowsNotificationBridge(
@@ -717,7 +717,7 @@ extension VeilVMControl {
         appId: String,
         endpoint: String
     ) async throws -> AppRuntimeRecommendedProofRun {
-        let url = URL(string: endpoint) ?? URL(string: "ws://127.0.0.1:18444")!
+        let url = GuestAgentEndpoint.url(for: endpoint)
         let transport = URLSessionWebSocketTransport(url: url)
         let client = VeilHostClient(transport: transport)
 

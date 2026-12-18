@@ -249,6 +249,9 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
     /// QEMU could not listen on a port it forwards into Windows: something else on the Mac holds it.
     /// `holder` names the process when it is this account's; another account's cannot be seen.
     case hostPortBusy(port: Int, holder: String?)
+    /// This Mac account already runs a Windows, whose QEMU `holder` names. An account keeps one set of
+    /// agent secrets, and a second Windows beside the first would replace the ones the first was given.
+    case windowsAlreadyRunning(holder: String)
     case resourceMutationRequiresStoppedRuntime
     case suspendNotSupported
     case restartInstallationRequiresUninstalledWindows
@@ -288,6 +291,8 @@ public enum VMRuntimeError: Error, LocalizedError, Equatable, Sendable {
             } else {
                 "Windows could not start because port \(port) on this Mac is in use by another account or by macOS. It has to be freed there before Windows can start."
             }
+        case let .windowsAlreadyRunning(holder):
+            "This Mac account is already running a Windows (\(holder)). Shut that Windows down, then start this one."
         case .resourceMutationRequiresStoppedRuntime:
             "Stop Windows before changing VM resources. Running, starting, or suspended sessions keep their disk and installer attachments locked."
         case .suspendNotSupported:

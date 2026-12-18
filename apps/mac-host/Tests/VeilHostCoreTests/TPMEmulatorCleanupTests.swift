@@ -192,7 +192,9 @@ struct TPMEmulatorCleanupTests {
             bootKeySender: { _ in true },
             displayMode: .vncLoopback,
             agentAccessDirectory: machine.directory.appendingPathComponent("Agent Access", isDirectory: true),
-            runLockDirectory: machine.directory.appendingPathComponent("RunLocks", isDirectory: true)
+            runLockDirectory: machine.directory.appendingPathComponent("RunLocks", isDirectory: true),
+            // Not asked of this Mac: a Windows running here would hold the port.
+            agentHostPortChooser: { QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: $0.arguments) }
         )
     }
 

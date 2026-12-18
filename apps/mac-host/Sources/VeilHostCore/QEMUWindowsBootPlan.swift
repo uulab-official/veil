@@ -303,8 +303,47 @@ public enum QEMUDisplayBackendProbe {
 }
 
 public struct QEMUWindowsBootPlanner: Sendable {
+    /// The host port a plan forwards to the agent. A start moves the forward to a free port when this one
+    /// is held by something this account does not run; see `QEMUVMRuntimeBooter.chooseGuestAgentHostPort`.
     public static let guestAgentHostPort = 18_444
     public static let guestAgentGuestPort = 18_444
+
+    /// The `hostfwd` clause that forwards `hostPort` of 127.0.0.1 to the agent's port in Windows.
+    static func guestAgentForwardClause(hostPort: Int) -> String {
+        "hostfwd=tcp:\(QEMUWindowsSharedFolderTransport.hostForwardAddress):\(hostPort)-:\(guestAgentGuestPort)"
+    }
+
+    /// The host port QEMU arguments forward to the agent: the one in the `hostfwd` clause that starts at
+    /// 127.0.0.1 and ends at the agent's port in Windows. Nil when the arguments carry no such clause.
+    public static func guestAgentHostPort(inArguments arguments: [String]) -> Int? {
+        let prefix = "hostfwd=tcp:\(QEMUWindowsSharedFolderTransport.hostForwardAddress):"
+        let suffix = "-:\(guestAgentGuestPort)"
+        for argument in arguments where argument.contains(prefix) {
+            for clause in argument.split(separator: ",") where clause.hasPrefix(prefix) && clause.hasSuffix(suffix) {
+                let digits = clause.dropFirst(prefix.count).dropLast(suffix.count)
+                if let port = Int(digits), (1 ... 65_535).contains(port) {
+                    return port
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Every host port the arguments forward over TCP, whatever address the clause names.
+    static func forwardedHostPorts(inArguments arguments: [String]) -> Set<Int> {
+        var ports: Set<Int> = []
+        for argument in arguments where argument.contains("hostfwd=") {
+            for clause in argument.split(separator: ",") where clause.hasPrefix("hostfwd=") {
+                // hostfwd=protocol:host address:host port-guest address:guest port
+                let hostSide = clause.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)[0]
+                if let digits = hostSide.split(separator: ":", omittingEmptySubsequences: false).last,
+                   let port = Int(digits) {
+                    ports.insert(port)
+                }
+            }
+        }
+        return ports
+    }
 
     private let executablePath: String
     private let isExecutableAvailable: Bool
@@ -445,7 +484,7 @@ public struct QEMUWindowsBootPlanner: Sendable {
         // binds all of them, which published the guest agent's control channel -- app launch,
         // synthesized input, clipboard read/write, all unauthenticated -- to the local network. The host
         // has always connected over ws://127.0.0.1:18444, so nothing legitimate needed the wider bind.
-        let guestAgentForward = "hostfwd=tcp:\(QEMUWindowsSharedFolderTransport.hostForwardAddress):\(Self.guestAgentHostPort)-:\(Self.guestAgentGuestPort)"
+        let guestAgentForward = Self.guestAgentForwardClause(hostPort: Self.guestAgentHostPort)
 
         // Forwards are collected into the single existing netdev instead of adding a second one, so the
         // guest keeps exactly one NIC no matter how many host ports are mapped into it.
@@ -2378,5 +2417,29 @@ private extension [String] {
         }
 
         return false
+    }
+}
+
+extension QEMUWindowsBootPlan {
+    /// This plan with the agent forwarded from `hostPort` instead of the port it was built with. Nothing
+    /// else changes: Windows still listens on its own port.
+    func forwardingGuestAgent(fromHostPort hostPort: Int) -> QEMUWindowsBootPlan {
+        guard let planned = QEMUWindowsBootPlanner.guestAgentHostPort(inArguments: arguments),
+              planned != hostPort else {
+            return self
+        }
+        let old = QEMUWindowsBootPlanner.guestAgentForwardClause(hostPort: planned)
+        let new = QEMUWindowsBootPlanner.guestAgentForwardClause(hostPort: hostPort)
+        var plan = self
+        plan.arguments = arguments.map { argument in
+            guard argument.contains(old) else {
+                return argument
+            }
+            return argument
+                .split(separator: ",", omittingEmptySubsequences: false)
+                .map { $0 == old ? new : String($0) }
+                .joined(separator: ",")
+        }
+        return plan
     }
 }

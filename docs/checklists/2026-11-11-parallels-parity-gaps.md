@@ -924,9 +924,10 @@ Still open:
 - A disk copied to another volume and opened from there is a different file at a different place, so its
   snapshots' secrets are not found. What is kept under the place a disk left stays until a snapshot of the
   same name is saved there.
-- The agent's host port is fixed (18444). A second Mac account cannot run Windows while the first does:
+- ~~The agent's host port is fixed (18444). A second Mac account cannot run Windows while the first does:
   its start fails with `hostPortBusy`. Choosing a free port for each start needs every reader of the agent
-  address (about twenty places, the app's transport among them) to take it from the running Windows.
+  address (about twenty places, the app's transport among them) to take it from the running Windows.~~
+  Closed the next day; see below.
 - A wait for the agent keeps asking for its whole time after a refusal, although only a restart changes
   the answer. Ending it early is not safe while a snapshot is being loaded, when a refusal can be brief.
 - The connection is authenticated, not encrypted. On 127.0.0.1 only root reads what passes, so this is
@@ -938,3 +939,63 @@ Still open:
 - `HostDashboardModel` size, Core Animation uploading each presented image in full, the IME candidate
   window position, and the first-run copy that names "Prepare Review Evidence", which is now a developer
   menu item.
+
+## The agent's host port is chosen at each start, 2026-12-18
+
+Was: every start forwarded `127.0.0.1:18444` to the agent, and the app, `veil-vmctl` and `veil-host-probe`
+each had that address written out. A second account on the Mac could not start Windows while the first
+ran it.
+
+Now:
+
+- A start keeps 18444 when it is free. When it is held by something this account does not run, the start
+  forwards a free port of 127.0.0.1 instead (`QEMUVMRuntimeBooter.chooseGuestAgentHostPort`). The choice is
+  made before the TPM emulator starts, so a refused start leaves nothing running.
+- While this account already runs a Windows, a start is refused with that Windows' QEMU named
+  (`windowsAlreadyRunning`). An account has one set of agent secrets, and a second Windows beside the first
+  would replace them. The check does not go by the planned port (review of PR #5): a Windows that started
+  beside another account's is on a chosen port, and 18444 can have been freed since. It reads what this
+  account's `qemu-system-*` processes were started with and looks for a forward to the agent
+  (`QEMUVMRuntimeBooter.windowsOfThisAccount`).
+- A QEMU of this account that is no such Windows and holds the planned port refuses the start as a busy
+  port, with that QEMU named.
+- The port is read back from the launch record of the start (`GuestAgentEndpoint`), at most once a second.
+  `VEIL_AGENT_URL` still wins.
+- The app's transport and frame channel ask for the address with each connection (`GuestAgentAddress`), so
+  they follow a Windows that started again on another port without Veil being reopened. `veil-vmctl` and
+  `veil-host-probe` ask once per command; the two `veil-vmctl` paths that can outlast a start (the app
+  runtime service and the agent wait) ask per connection.
+- The steps for an unreachable agent name the forward of the endpoint that was tried, not 18444.
+
+Checked:
+
+- Unit tests for reading and moving the forward, the choice (free, another account's, this account's
+  QEMU, nothing free, plan without a forward), reading the port from a launch record, the start passing
+  the moved forward to QEMU and recording it, a refused start starting nothing, and the transport opening
+  its next connection where the address points by then.
+- With the choice taken out of the start, the start tests fail.
+- A real listener of the test process on a port the system picked: the choice gave another port that could
+  be bound.
+- Headless QEMU 11.1.3 forwarding a spare port (28444): named as `qemu-system-aarch64 (process N)` in
+  17 ms and the start refused; treated as another account's, the same port gave a free one.
+- Two headless QEMUs, one forwarding 28444 to the agent's port and one forwarding 28446 to port 22, beside
+  two Android emulators (`qemu-system-aarch64-headless`) that happened to run: only the first was taken
+  for a Windows, in 91 ms, and a start planned on a free port (28450) was refused with it named.
+- With the account check taken out, the two tests for it fail.
+
+Not checked:
+
+- A second Mac account. That its listener is not found among this account's processes is the same
+  inference as on 2026-12-17; no second account was created.
+- The app following a moved port on screen, and anything in a Windows guest.
+
+Still open:
+
+- The shared folder's forward (18445) is still fixed. Beside another account's Windows the plan leaves it
+  out, as it did for any taken port, so that Windows runs without the live shared folder.
+- Two machines of one account at the same time are still refused. They would need agent secrets per
+  machine instead of per account.
+- A port chosen as free can be taken before QEMU binds it. That start fails with `hostPortBusy` for the
+  chosen port and the next one chooses again.
+- Two starts of one account at the same moment, while another account holds 18444, each find no Windows
+  yet and each take a free port. On 18444 QEMU's own bind still lets only one through.

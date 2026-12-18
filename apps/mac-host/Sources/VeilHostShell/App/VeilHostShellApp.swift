@@ -70,7 +70,7 @@ struct VeilHostShellApp: App {
         signal(SIGPIPE, SIG_IGN)
         let runtimeBooter = AppRuntimeBooterFactory.make()
         let connectionPlan = AppGuestAgentConnectionPlan.resolve(provider: runtimeBooter.provider)
-        let transport = connectionPlan.endpointURL.map { URLSessionWebSocketTransport(url: $0) }
+        let transport = connectionPlan.makeTransport()
         self.vmRuntimeBooter = runtimeBooter
         self.agentTransport = transport
         self.agentConnectionPlan = connectionPlan
@@ -460,7 +460,7 @@ struct VeilHostShellApp: App {
     }
 
     var agentURLString: String {
-        agentConnectionPlan.endpoint
+        agentConnectionPlan.currentEndpoint
     }
 
     private static var shouldStartVMOnLaunch: Bool {

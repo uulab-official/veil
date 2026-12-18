@@ -180,7 +180,7 @@ struct StandaloneMainWindowRoot: View {
     init() {
         let runtimeBooter = AppRuntimeBooterFactory.make()
         let connectionPlan = AppGuestAgentConnectionPlan.resolve(provider: runtimeBooter.provider)
-        let transport = connectionPlan.endpointURL.map { URLSessionWebSocketTransport(url: $0) }
+        let transport = connectionPlan.makeTransport()
         self.vmRuntimeBooter = runtimeBooter
         self.agentConnectionPlan = connectionPlan
         _model = State(
@@ -247,7 +247,7 @@ struct StandaloneMainWindowRoot: View {
     }
 
     var agentURLString: String {
-        agentConnectionPlan.endpoint
+        agentConnectionPlan.currentEndpoint
     }
 
     func startWindowsAndShowDisplay() {
